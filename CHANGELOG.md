@@ -18,6 +18,12 @@ the image with that version, and the About page and `mg --version` show it.
   step needs an answer, and has every step's options, Assisted or Manual, under **All steps**. ⋮ has
   Export, Film again, Duplicate, Delete, Help and About. The windows slide up from the bottom. Editing
   still needs a bigger screen, and says so.
+- **3D and Photos work by touch on a phone** (#72). In 3D, one finger turns the model and two move and zoom
+  it. A line at the bottom names what is shown and opens on the rest: one layer at a time, where you filmed
+  from, colours, plain or wireframe, and which way is up. Tap a camera to open its photo. Photos fill the
+  screen: swipe for the next, pinch to zoom, drag to move, with Photo, Subject and Mask and a strip of
+  thumbnails under them. The camera path's map moves and zooms the same way, and a tap opens a photo. Each
+  view says once what the fingers do. The mouse and the keys work as before.
 - **The Scan page fits windows from 700 to 1100 px wide**: it stacked its parts, so the page scrolled and
   the top bar went with it. It now keeps the same layout as in a wide window.
 - **Requests from other websites are refused** (part of #70): the app answers only when opened as this
