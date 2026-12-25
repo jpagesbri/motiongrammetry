@@ -35,6 +35,17 @@ mg ui --allow-host my-pc.example.ts.net   # also opened as that name (repeatable
   steps' usual ranges, and is left out once a step takes longer. An upload keeps the screen on where the
   browser allows it (over HTTPS), and asks before you leave the page. For the list, `/api/workspaces` also
   gives each scan's `last_stage`, `stale` steps and `new_video` (uploaded after the keyframes were made).
+- **3D and Photos by touch** (`static/phoneviews.js`, `static/touch.js`): the Preview's own canvases, on a
+  phone. In 3D the fingers go through the same controls as the mouse (`navigation.js`). The panel at the
+  bottom shows one layer at a time (Edited, Coloured or Plain model, Raw mesh, Points: the dense cloud,
+  else the sparse points), the cameras or not, the look, and borrows View options; **Which way is up** opens
+  the orientation tools. A layer that is out of date has a clock, and the reason in words when it shows. A
+  tap on a camera opens its photo: the nearest one drawn within 24 px, unless the model hides it. Photos is
+  the frame viewer with the 3D view's strip of thumbnails lent to it (they load as they come into view); the
+  photos on each side of the current one are loaded ahead for the swipe. `touch(el, …)` tells one finger, two,
+  and a tap apart, for these and for the camera path's map: a finger that moved 8 px, or a second one, is
+  never a tap. `touchHint` shows each view's line once per browser (`mg.touch.hints`). The page itself stays
+  put: the views say `touch-action: none`.
 - **Icons** (`static/icons.js`): the app's icons come from [Tabler Icons](https://tabler.io/icons)
   (MIT), vendored with only the icons used in `static/vendor/tabler-icons/` (its README gives the
   version and how to add one: copy the SVG, add its name to `icons.js`). `icon('eye')` returns
