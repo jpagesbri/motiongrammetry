@@ -16,7 +16,9 @@ const enc = encodeURIComponent;
 // 60 MB/s with 30 ms of latency (8 MB: 42%), and less on a phone's slower connection.
 const PIECE = 64 * 1024 * 1024;
 const SAMPLES = 12, SAMPLE = 16384;          // as in uploads.py
-const STALL = 30000, ANSWER = 120000;        // ms without anything sent, or without an answer, before trying again
+// A network that is gone can go unnoticed for minutes, so a request is given up after this many ms: without anything
+// sent (STALL), or while asking where the upload is (WHERE). Asking again is safe: the computer answers the same.
+const STALL = 30000, WHERE = 15000, ANSWER = 120000;
 const PATIENCE = 15 * 60000;                 // ms of pauses with nothing sent before it stops: Try again continues
 const lost = (e) => !e.refused && !e.unreadable;
 
@@ -43,12 +45,14 @@ function answer(status, text) {
   throw Object.assign(new Error(status === 404 && !body?.code ? 'the scan is not on the computer any more' : body?.error || `the computer answered ${status}`),
     { refused: true, code: body?.code, offset: body?.offset, upload: body?.upload });
 }
-async function ask(path, body) {
-  const stop = new AbortController(), t = setTimeout(() => stop.abort(), ANSWER);
+async function ask(path, body, again = false) {  // again: whoever asks tries again by itself
+  const stop = new AbortController(), gone = () => stop.abort(), from = Date.now();
+  const t = setTimeout(gone, again ? WHERE : ANSWER), look = () => { if (Date.now() - from > 3000) gone(); };
+  if (again) { wakers.add(look); addEventListener('offline', gone); }
   try {
     const r = await fetch(path, { method: 'POST', body: JSON.stringify(body), signal: stop.signal });
     return answer(r.status, await r.text());
-  } finally { clearTimeout(t); }
+  } finally { clearTimeout(t); wakers.delete(look); removeEventListener('offline', gone); }
 }
 function put(path, piece, moved) {
   return new Promise((ok, fail) => {
@@ -56,9 +60,9 @@ function put(path, piece, moved) {
     let at = Date.now(), all = false;
     const end = (fn) => { clearInterval(t); wakers.delete(look); removeEventListener('offline', gone); fn(); };
     const gone = () => xhr.abort();  // said at once, not after the wait for an answer
-    const stuck = (ms) => { if (Date.now() - at > ms) xhr.abort(); };  // a network that is gone can go unnoticed for minutes
+    const stuck = (ms) => { if (Date.now() - at > ms) xhr.abort(); };
     const look = () => { if (!all) stuck(3000); };
-    const t = setInterval(() => stuck(all ? ANSWER : STALL), 1000);
+    const t = setInterval(() => stuck(STALL), 1000);
     wakers.add(look); addEventListener('offline', gone);
     xhr.open('PUT', path);
     xhr.upload.onprogress = (e) => { at = Date.now(); moved(e.loaded); };
@@ -96,7 +100,7 @@ async function send(name, file, key, first, { progress, waiting }) {
       let moved = false;
       try {
         if (!sure) {
-          const r = await (at == null ? first() : ask(url, { key }));
+          const r = await (at == null ? first() : ask(url, { key }, true));
           if (r.done) { progress?.(1); return; }
           at = r.offset; sure = true;
         }
@@ -123,7 +127,7 @@ async function send(name, file, key, first, { progress, waiting }) {
  *  (code 'other') unless `instead` is that upload's id. `replace`: the scan has a video already, and that is fine. */
 export async function uploadVideo(name, file, { replace = false, instead, ...say } = {}) {
   const what = await describe(file);
-  await send(name, file, what.key, () => ask(`/api/workspaces/${enc(name)}/upload`, { ...what, replace, instead }), say);
+  await send(name, file, what.key, () => ask(`/api/workspaces/${enc(name)}/upload`, { ...what, replace, instead }, true), say);
 }
 
 /** A new scan from a video file: made together with its upload, so one that is refused creates nothing.
@@ -133,14 +137,14 @@ export async function uploadNewScan(name, file, { created, ...say } = {}) {
   const what = await describe(file);
   let r;
   for (let pause = 1000; !r; pause *= 2) {  // the same key: asking again is answered as the first time
-    try { r = await ask('/api/workspaces', { name, upload: what }); } catch (e) {
+    try { r = await ask('/api/workspaces', { name, upload: what }, true); } catch (e) {
       if (!lost(e) || pause > 4000) throw e.refused ? e : new Error('The connection was lost before anything was sent.');
       await rest(pause);
     }
   }
   created?.();
   let known = r;
-  await send(name, file, what.key, async () => { const k = known; known = null; return k || ask(`/api/workspaces/${enc(name)}/upload`, { key: what.key }); }, say);
+  await send(name, file, what.key, async () => { const k = known; known = null; return k || ask(`/api/workspaces/${enc(name)}/upload`, { key: what.key }, true); }, say);
 }
 
 /** Ask the server whether a video would fit, before anything is sent (or asked): throws with the numbers if not. */

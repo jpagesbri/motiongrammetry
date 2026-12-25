@@ -160,6 +160,27 @@ def test_after_a_long_time_it_stops_and_try_again_continues(page, app, screen, v
     has(app, video)
 
 
+@LOST
+def test_a_question_that_nobody_answers_is_asked_again(page, app, screen, video):
+    """A connection can die without the browser being told: 15 seconds, not minutes."""
+    page.clock.install()
+    begin(page, app, screen, video)
+    network(page, offline=True)
+    waiting(page, screen)
+    asked = []
+    page.route("**/upload", lambda r: r.continue_() if asked else asked.append(1))  # the first one: no answer at all
+    network(page, up=FAST)
+    for _ in range(40):
+        page.clock.run_for(1000)
+        page.wait_for_timeout(50)
+        if asked:
+            break
+    waiting(page, screen)
+    page.clock.run_for(20_000)
+    uploaded(page, screen)
+    has(app, video)
+
+
 # ---------------------------------------------------------------- the page was closed
 
 
