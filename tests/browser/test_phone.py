@@ -194,6 +194,76 @@ def test_manual_runs_one_step_with_the_option_you_set(page, app):
     assert job.asked[0]["stages"] == ["mask"] and job.asked[0]["options"]["mask_dilate"] == 9
 
 
+# ---------------------------------------------------------------- the bars stay on the screen
+def bars_whole(page, bar, where):
+    """The top bar and `bar` are whole on the screen, above the system's own bar, and nothing around them
+    has scrolled, or can be scrolled by a script (as focusing a field, scrollIntoView or going back do)."""
+    m = page.evaluate("""(bar) => {
+      const box = (e) => { const r = e.getBoundingClientRect(); return [r.top, r.bottom]; }, moved = [];
+      for (const e of [document.scrollingElement, ...document.querySelectorAll('body, .app, .work, .gpanes, .gpane, .mp-screen')]) {
+        const was = e.scrollTop; e.scrollTop = 9999;
+        if (was || e.scrollTop) moved.push(e.id || e.className || e.tagName);
+        e.scrollTop = 0;
+      }
+      return { moved, top: box(document.querySelector('.mp-bar')), bar: box(document.querySelector(bar)), h: visualViewport.height,
+        frame: box(document.querySelector('.app, body.paged')) };
+    }""", bar)
+    assert m["moved"] == [] and m["frame"] == [0, m["h"]], (where, m)
+    assert m["top"][0] >= 0 and m["bar"][0] >= m["top"][1] and m["bar"][1] <= m["h"], (where, m)
+
+
+@pytest.mark.parametrize("late", [False, True], ids=["", "dvh late"])
+def test_the_bars_and_new_scan_stay_whole(page, app, size, late):
+    if late:  # as if the browser's address bar were back and dvh still said the height without it
+        def css(route):
+            got = route.fetch()
+            route.fulfill(response=got, body=got.text().replace("100dvh", "calc(100dvh + 56px)"))
+        page.route(re.compile(r"/(phone|topbar)\.css$"), css)
+    cdp = page.context.new_cdp_session(page)
+
+    def everywhere(bar, where):
+        for less in (0, 56, 300):  # the address bar out, in, and the keyboard open
+            page.set_viewport_size({"width": size[0], "height": size[1] - less})
+            page.wait_for_function("(h) => innerHeight === h", arg=size[1] - less)
+            for inset in (0, 48):  # the system's navigation bar over the page
+                cdp.send("Emulation.setSafeAreaInsetsOverride", {"insets": {"bottom": inset, "bottomMax": inset}})
+                bars_whole(page, bar, (where, less, inset))
+        cdp.send("Emulation.setSafeAreaInsetsOverride", {"insets": {}})
+        page.set_viewport_size({"width": size[0], "height": size[1]})
+
+    home(page)
+    everywhere("#mpNewBtn", "home")
+    page.locator("#mpNewBtn").tap()
+    page.locator("#mpName").focus()
+    everywhere("#mpNew .mp-foot label:last-child", "new scan")
+    page.locator("#mpNewErr").evaluate("(e) => { e.hidden = false; e.textContent = 'x '.repeat(900); e.scrollIntoView({ block: 'nearest' }); }")
+    everywhere("#mpNew .mp-foot label:last-child", "new scan, scrolled to a message")
+    page.go_back()
+    page.locator(f"[data-open={SCAN}]").tap()
+    page.locator("[data-tab='3d']").tap()
+    everywhere("#mpTabs", "3D")
+    page.locator("#mpGrab").tap()
+    everywhere("#mpTabs", "3D, the panel open")
+    page.locator("[data-tab=photos]").tap()
+    everywhere("#mpTabs", "Photos")
+    page.locator("[data-tab=progress]").tap()
+    page.locator("#mpAll > summary").tap()
+    page.locator("#mpSteps [data-unfold]").last.tap()  # scrolls to it
+    everywhere("#mpTabs", "a step")
+    menu(page, "Export")
+    win = page.locator(".ex-win")
+    expect(win).to_be_visible()
+    win.evaluate("(w) => Promise.all(w.getAnimations().map((a) => a.finished))")
+    b = win.bounding_box()
+    assert b["y"] >= 0 and b["y"] + b["height"] <= size[1]
+    page.locator(".ex-x").tap()
+    page.go_back()
+    everywhere("#mpNewBtn", "back at the list")
+    page.goto("/help")
+    expect(page.locator(".mp-bar")).to_be_visible()
+    everywhere(".page", "help")
+
+
 # ---------------------------------------------------------------- the list, and going back
 def test_the_phone_opens_on_the_list_and_back_returns_to_it(page, app):
     page.add_init_script(f"localStorage.setItem('mg.scan', '{SCAN}')")  # the last scan is not reopened

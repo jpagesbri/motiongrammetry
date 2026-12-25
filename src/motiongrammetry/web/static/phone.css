@@ -57,7 +57,7 @@ header.topbar > :not(.mp-bar) { display: none !important; }
 
 /* ---- sheets ---- */
 .mp-sheet { position: fixed; inset: 0; z-index: 80; display: flex; align-items: flex-end; background: rgba(0,0,0,.66); }
-.mp-sheet-in { width: 100%; max-width: 640px; max-height: calc(100dvh - 40px); margin: 0 auto; overflow: auto; box-sizing: border-box; background: var(--panel);
+.mp-sheet-in { width: 100%; max-width: 640px; max-height: calc(100% - 40px); margin: 0 auto; overflow: auto; box-sizing: border-box; background: var(--panel);
   border-radius: 20px 20px 0 0; padding: 20px calc(16px + var(--mp-r)) calc(18px + var(--mp-b)) calc(16px + var(--mp-l)); animation: mp-up .18s ease-out; }
 .mp-sheet h2 { margin: 0 0 8px; font-size: 22px; line-height: 1.2; font-weight: 700; color: var(--text); text-transform: none; letter-spacing: 0; overflow-wrap: anywhere; }
 .mp-sheet p { margin: 0 0 16px; overflow-wrap: anywhere; }
@@ -73,7 +73,7 @@ header.topbar > :not(.mp-bar) { display: none !important; }
 
 /* ---- the app's windows, as sheets ---- */
 .sc-modal, .ex-modal, .ph-modal, body .cpv-modal, .modal { display: flex; align-items: flex-end; justify-content: center; background: rgba(0,0,0,.66); font-size: 16px; }
-.sc-win, .ex-win, .ex-win.small, .ph-win, body .cpv-win, .modal > .win, .modal > .win.small { width: 100%; max-width: 640px; height: auto; max-height: calc(100dvh - 40px); box-sizing: border-box;
+.sc-win, .ex-win, .ex-win.small, .ph-win, body .cpv-win, .modal > .win, .modal > .win.small { width: 100%; max-width: 640px; height: auto; max-height: calc(100% - 40px); box-sizing: border-box;
   border: 0; border-radius: 20px 20px 0 0; padding-bottom: var(--mp-b); animation: mp-up .18s ease-out; }
 .sc-head, .ex-head, .ph-head, body .cpv-head, .win-head { min-height: 56px; padding: 4px 4px 4px 16px; box-sizing: border-box; font-size: 17px; }
 .sc-head .muted, .ex-head .muted, .win-head .muted { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -90,7 +90,7 @@ header.topbar > :not(.mp-bar) { display: none !important; }
 .modal .btns .btn, .ex-none .btns .btn { width: 100%; }
 /* Export: the settings, then the preview once there is a file to look at */
 .ex-modal { font-size: 15px; }
-.ex-win:not(.small) { height: calc(100dvh - 40px); }
+.ex-win:not(.small) { height: calc(100% - 40px); }
 .ex-body { display: flex; flex-direction: column; overflow: auto; }
 .ex-form { border: 0; flex: none; display: contents; }
 .ex-scroll { flex: none; overflow: visible; padding: 8px 16px; order: 1; }
@@ -120,7 +120,7 @@ header.topbar > :not(.mp-bar) { display: none !important; }
 .ph-foot:has(.ph-hints[hidden]) { display: none; }
 .ph-hints { font-size: 15px; margin: 0; }
 /* (body, .view: these parts bring their own styles, added to the page after this file) */
-body .cpv-win { height: calc(100dvh - 40px); }
+body .cpv-win { height: calc(100% - 40px); }
 body .cpv-head { gap: 6px 12px; }
 body .cpv-legend { order: 5; width: 100%; padding-bottom: 6px; }
 body .cpv-legend > span:last-child { display: none; }  /* mouse and keys */
@@ -130,7 +130,11 @@ body .cpv-map, body .cpv-strip { touch-action: none; }
 .cpv-body .mp-hint { position: absolute; inset: 0 0 auto; grid-area: auto; max-width: calc(100% - 32px); }
 
 /* ---- the Scan page: one screen at a time ---- */
-.app { height: 100vh; height: 100dvh; grid-template-rows: calc(var(--mp-top) + var(--mp-t)) minmax(0, 1fr); overflow: hidden; }
+/* The page's frame is pinned to what is visible. A height in dvh may follow the browser's address bar late,
+   and then the bottom bar is off the screen; a fixed frame has no height of its own. Clipped, not only
+   hidden: a script or a focused field can scroll a hidden one. */
+.app, body.paged { position: fixed; inset: 0; height: auto; overflow: hidden; overflow: clip; }
+.app { grid-template-rows: calc(var(--mp-top) + var(--mp-t)) minmax(0, 1fr); }
 .mp-screen { grid-area: work; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
 .mp-scroll { flex: 1; min-height: 0; overflow: auto; overflow-x: hidden; padding: 16px calc(16px + var(--mp-r)) 16px calc(16px + var(--mp-l)); box-sizing: border-box; }
 .mp-foot { flex: none; padding: 10px calc(16px + var(--mp-r)) calc(14px + var(--mp-b)) calc(16px + var(--mp-l)); }
@@ -350,8 +354,8 @@ body.paged main { padding: 12px calc(16px + var(--mp-r)) calc(40px + var(--mp-b)
   .mp-tabs button { flex-direction: row; gap: 8px; }
   #mpNew .mp-foot, #mpHome .mp-foot { display: flex; gap: 10px; padding-top: 8px; padding-bottom: calc(8px + var(--mp-b)); }
   .mp-foot .mp-big + .mp-big { margin-top: 0; }
-  .sc-win, .ex-win, .ex-win.small, .ph-win, body .cpv-win, .modal > .win, .modal > .win.small, .mp-sheet-in { max-height: calc(100dvh - 8px); }
-  .ex-win:not(.small), body .cpv-win { height: calc(100dvh - 8px); }
+  .sc-win, .ex-win, .ex-win.small, .ph-win, body .cpv-win, .modal > .win, .modal > .win.small, .mp-sheet-in { max-height: calc(100% - 8px); }
+  .ex-win:not(.small), body .cpv-win { height: calc(100% - 8px); }
   .pv3d.side { grid-template-columns: minmax(0, 1fr) 300px; grid-template-rows: minmax(0, 1fr); grid-template-areas: "view side"; }
   .mp-panel { justify-self: start; width: min(380px, 60%); border-radius: 0 20px 0 0; }
   .mp-grab { min-height: 48px; }
