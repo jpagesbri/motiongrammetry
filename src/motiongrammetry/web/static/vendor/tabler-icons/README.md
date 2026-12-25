@@ -19,12 +19,28 @@ copied unchanged, so the app works offline.
 | `player-track-next.svg` | `player-track-next` | Preview keyframe player: next keyframe |
 | `player-skip-forward.svg` | `player-skip-forward` | Preview keyframe player: last keyframe |
 | `rotate-3d.svg` | `rotate-3d` | Preview layers: the Orientation & origin button |
+| `chevron-left.svg` | `chevron-left` | Phone: back |
+| `dots-vertical.svg` | `dots-vertical` | Phone: the menu |
+| `plus.svg` | `plus` | Phone: New scan |
+| `list-check.svg` | `list-check` | Phone: the Progress tab |
+| `cube.svg` | `cube` | Phone: the 3D tab, See it in 3D |
+| `photo.svg` | `photo` | Phone: the Photos tab |
+| `video.svg` | `video` | Phone: Film it now, Film again |
+| `folder.svg` | `folder` | Phone: Choose a video |
+| `pencil.svg` | `pencil` | Phone menu: Edit |
+| `download.svg` | `download` | Phone: Export |
+| `trash.svg` | `trash` | Phone menu: Delete |
+| `copy.svg` | `copy` | Phone menu: Duplicate |
+| `info-circle.svg` | `info-circle` | Phone menu: About |
+| `stack-2.svg` | `stack-2` | Phone: the 3D view's Layers |
+| `check.svg` | `check` | Phone: a finished step |
 
 ## Adding an icon
 
 1. Find it on https://tabler.io/icons (outline), and copy `icons/outline/<name>.svg` from the same
    package version into this folder (`npm pack @tabler/icons@3.49.0`, or
    `https://cdn.jsdelivr.net/npm/@tabler/icons@3.49.0/icons/outline/<name>.svg`).
-2. Add its name to `NAMES` in `static/icons.js`, and a row to the table above.
+2. Add its name to `NAMES` in `static/icons.js` (or to `PHONE_ICONS` in `static/phone.js`, for
+   one only the phone layout uses), and a row to the table above.
 
 Then `icon('<name>')` works on every page.
