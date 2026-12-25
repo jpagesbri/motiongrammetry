@@ -849,7 +849,9 @@ class App:
             # split over several images: a mesh per image, in their order (the editor paints them).
             atlas.textured_scene(src).export(str(out), file_type="glb")
 
-        return self._cached(ws, f"{kind}.glb", [src], build)
+        # its images too: a model read while texture was still writing them is built again
+        images = sorted(src.parent.glob("textured*.png")) if src.name == "textured.ply" else []
+        return self._cached(ws, f"{kind}.glb", [src, *images], build)
 
     # ---- editor: custom (edited) versions ----------------------------------------------------
     # Edits never touch the pipeline's files: they live in mesh/custom/. Texture projects onto the
@@ -1251,7 +1253,8 @@ def make_handler(app: App, allow_hosts=()):
             # replaces a file under the same name (help screenshots, scripts) shows up at once
             st = path.stat()
             etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
-            if cache and self.headers.get("If-None-Match") == etag:
+            known = [t.strip().removeprefix("W/") for t in (self.headers.get("If-None-Match") or "").split(",")]
+            if cache and etag in known:
                 self.send_response(HTTPStatus.NOT_MODIFIED)
                 self.send_header("ETag", etag)
                 self.send_header("Cache-Control", "no-cache")
@@ -1427,9 +1430,9 @@ def make_handler(app: App, allow_hosts=()):
             if what == "tool-logs":
                 return self._json(sorted(str(p.relative_to(ws.root)) for p in ws.mvs.glob("*.log")))
             if what == "points" and len(parts) == 5:
-                return self._file(app.points(ws, parts[4]), "application/octet-stream")
+                return self._file(app.points(ws, parts[4]), "application/octet-stream", cache=True)
             if what == "mesh" and len(parts) == 5 and parts[4].endswith(".glb"):
-                return self._file(app.mesh(ws, parts[4][:-4]), "model/gltf-binary")
+                return self._file(app.mesh(ws, parts[4][:-4]), "model/gltf-binary", cache=True)
             if what == "image" and len(parts) == 6 and parts[4] in ("frames", "masks"):
                 p = app.image(ws, parts[4], parts[5])
                 return self._file(p, "image/png" if p.suffix == ".png" else "image/jpeg")
