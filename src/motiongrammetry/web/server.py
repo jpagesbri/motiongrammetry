@@ -56,6 +56,7 @@ Preview data is served in the raw SfM frame together with one 4x4 "scene" transf
                                             scrollbar.js, modes.js, export.js, projection.js, navigation.js, pagehelp.js,
                                             icons.js, topbar.css, scrollbar.css, modes.css, export.css, pagehelp.css,
                                             notes.js, notes.css, camerapath.js, viewsettings.js, viewsettings.css)
+  GET  /app.webmanifest, /app-*.png         the app's name, colours and icons, for a phone's home screen
   GET  /vendor/<path>                       bundled three.js and three-mesh-bvh (static/vendor)
   GET  /about                               third-party software and licenses (credits.py)
   GET  /api/about[/license?kind=&id=|/notices.txt]   their list, one license text, all notices
@@ -1551,9 +1552,10 @@ def make_handler(app: App, allow_hosts=()):
                 if not p.is_relative_to((STATIC / "vendor").resolve()) or not p.is_file():
                     raise FileNotFoundError("/".join(parts))
                 return self._file(p, "text/javascript; charset=utf-8" if p.suffix == ".js" else "text/plain; charset=utf-8", cache=True)
-            if len(parts) == 1 and re.fullmatch(r"[\w-]+\.(js|css)", parts[0]) and (STATIC / parts[0]).is_file():
-                ctype = "text/css" if parts[0].endswith(".css") else "text/javascript"
-                return self._file(STATIC / parts[0], ctype + "; charset=utf-8")  # shared page modules and styles
+            if len(parts) == 1 and re.fullmatch(r"[\w-]+\.(js|css|webmanifest|png)", parts[0]) and (STATIC / parts[0]).is_file():
+                p = STATIC / parts[0]  # shared page modules and styles, and what installs the app on a phone
+                return self._file(p, {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+                                      ".webmanifest": "application/manifest+json", ".png": "image/png"}[p.suffix])
             if parts in (["about"], ["about.html"]):
                 return self._file(STATIC / "about.html", "text/html; charset=utf-8")
             if parts == ["api", "about"]:
