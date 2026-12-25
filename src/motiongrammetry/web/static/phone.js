@@ -37,6 +37,15 @@ media.addEventListener('change', async () => {
   watchers.forEach((fn) => fn(on));
 });
 
+// ---------------------------------------------------------------- the page never zooms
+// phone.css's touch-action says so. Chrome's "Force enable zoom" (its accessibility settings) zooms anyway
+// unless the page takes the touches, and Safari has a gesture event of its own. The viewport's limit brings
+// back a page that the browser opens zoomed.
+const still = (e) => { if (phone.on && e.cancelable && (e.type !== 'touchstart' || e.touches.length > 1)) e.preventDefault(); };
+for (const type of ['touchstart', 'gesturestart']) document.addEventListener(type, still, { passive: false });
+const viewport = document.querySelector('meta[name=viewport]'), asWritten = viewport.content;
+onPhone((on) => { viewport.content = asWritten + (on ? ', maximum-scale=1, user-scalable=no' : ''); });
+
 // ---------------------------------------------------------------- the top bar
 let bar = null, spec = { title: '', back: null, menu: () => [] };
 

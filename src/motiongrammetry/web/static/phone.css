@@ -7,7 +7,9 @@
   --mp-t: env(safe-area-inset-top, 0px); --mp-b: env(safe-area-inset-bottom, 0px); }
 html, body { font-size: 16px; line-height: 1.45; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body { overflow: hidden; -webkit-tap-highlight-color: transparent; }
-button, summary, label, a { touch-action: manipulation; }
+/* The page itself never zooms, only what is inside the 3D view, a photo or the path's map. A finger can only
+   scroll: an element allows no more than every element around it does. (phone.js: the browsers that zoom anyway) */
+html, body { touch-action: pan-x pan-y; }
 [hidden] { display: none !important; }
 input:not([type=checkbox]):not([type=range]):not([type=radio]), select, textarea { font-size: 16px !important; min-height: 48px; }
 input[type=text], input[type=number], input[type=search], select { border-radius: 12px; border: 1px solid var(--line); background: var(--bg); padding: 0 12px; }

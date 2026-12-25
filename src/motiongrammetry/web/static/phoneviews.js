@@ -26,7 +26,7 @@ export function phoneViews(P, { add, lend }) {
 
   function build() {
     add($('pv3d'), `<section class="mp-panel" id="mpPanel" aria-label="Layers and look">
-      <button type="button" class="mp-grab" id="mpGrab" aria-expanded="false" aria-controls="mpPanelIn"><span class="mp-old-ico" id="mpOldIco" hidden>${icon('clock-exclamation')}</span><b id="mpLayer"></b></button>
+      <button type="button" class="mp-grab" id="mpGrab" aria-expanded="false" aria-controls="mpPanelIn"><span class="mp-old-ico" id="mpOldIco" hidden>${icon('clock-exclamation')}</span><b id="mpLayer">Loading…</b></button>
       <div id="mpPanelIn" hidden><div class="mp-chips" id="mpLayers" role="group" aria-label="Layer"></div>
         <p id="mpOld" hidden></p>
         <label class="mp-row">Show where you filmed from<input type="checkbox" id="mpCams"></label>
