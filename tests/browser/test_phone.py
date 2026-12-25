@@ -130,17 +130,15 @@ def test_every_page_and_window_fits(page, app):
     fits(page, "new scan")
     page.locator("#mpBack").tap()
     page.locator(f"[data-open={SCAN}]").tap()
-    expect(page.locator("#mpLayersBtn")).to_be_visible()
+    expect(page.locator("#mpGrab")).to_be_visible()
     fits(page, "3D")
-    page.locator("#mpLayersBtn").tap()
-    expect(page.locator("#layers")).to_be_visible()
-    fits(page, "3D with the layers open")
-    page.locator("#mpLayersBtn").tap()
+    page.locator("#mpGrab").tap()
+    page.locator("#viewOptsTog").tap()
+    fits(page, "3D with the panel open")
+    page.locator("#mpGrab").tap()
     page.locator("[data-tab=photos]").tap()
     expect(page.locator("#fvPos")).to_contain_text(f"/ {KEYFRAMES}")
     fits(page, "Photos")
-    rows = page.locator("#fvPrev, #fvNext").evaluate_all("(b) => b.map((x) => x.getBoundingClientRect().top)")
-    assert rows[0] == rows[1]  # ‹ and › side by side
     page.locator("[data-tab=progress]").tap()
     fits(page, "Progress")
     page.locator("#mpMenu").tap()
@@ -462,7 +460,7 @@ def test_a_finished_scan_shows_its_picture_and_leads_to_3d_export_and_placing(pa
     page.locator(".ex-x").tap()
     page.locator("[data-act='3d']").tap()
     expect(page.locator("#view canvas").first).to_be_visible()
-    expect(page.locator("#layers")).to_be_hidden()  # folded: nothing over the model
+    expect(page.locator("#mpPanelIn")).to_be_hidden()  # folded: one line over the model
     page.locator("[data-tab=progress]").tap()
     if page.locator("[data-act=place]").count():
         page.locator("[data-act=place]").tap()

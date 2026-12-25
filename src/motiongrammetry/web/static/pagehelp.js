@@ -98,15 +98,17 @@ const PHONE = {
     '<b>Log</b>: what the programs print, and every run of this scan.',
   ] },
   'scan-3d': { label: '3D', items: [
-    'Drag with a finger to turn the model. The button at the top right brings all of it back into view.',
-    '<b>Layers</b>: what shows (the cameras, points, model), its look, and which way is up.',
+    'One finger turns the model, two move and zoom it. The button at the top right brings all of it back into view.',
+    'The line at the bottom says what you see: tap it, or pull it up, to choose the model, the raw mesh or the points, and how it looks. A clock marks what is out of date.',
+    '<b>Show where you filmed from</b> draws a small camera for each photo: tap one to open its photo.',
+    '<b>Which way is up</b>, in the same place, sets how the model stands. <b>View options</b> marks its holes, or sizes the points.',
     '<b>Persp / Ortho</b>: how depth is drawn. In Ortho, sizes and parallel lines stay true.',
   ] },
   'scan-frames': { label: 'Photos', items: [
-    '<b>‹</b> and <b>›</b> go through the pictures; so does tapping the bars.',
-    '<b>Overlay</b>, <b>Compare</b> and <b>Mask</b> show what was taken as the subject.',
-    '<b>Flagged</b>: only the ones worth a look, such as a blurred one, or one without a camera.',
-    '<b>View from this camera</b> shows the model from where you stood for that picture.',
+    'Swipe for the next photo, or tap one in the strip. Pinch to zoom, then drag to move it.',
+    '<b>Subject</b> and <b>Mask</b> show what was taken as the subject.',
+    '<b>Flagged</b>: only the ones worth a look, such as a blurred one, or one without a camera. They have a dot in the strip.',
+    '<b>View from this camera</b> shows the model from where you stood for that photo.',
   ] },
 };
 

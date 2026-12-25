@@ -32,7 +32,6 @@ copied unchanged, so the app works offline.
 | `trash.svg` | `trash` | Phone menu: Delete |
 | `copy.svg` | `copy` | Phone menu: Duplicate |
 | `info-circle.svg` | `info-circle` | Phone menu: About |
-| `stack-2.svg` | `stack-2` | Phone: the 3D view's Layers |
 | `check.svg` | `check` | Phone: a finished step |
 
 ## Adding an icon

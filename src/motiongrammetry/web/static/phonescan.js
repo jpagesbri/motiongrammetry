@@ -9,6 +9,7 @@
 //   mobile.boot(name)                  the first screen; open(name), home(): go there
 //   mobile.changed() / .tick()         a step started or ended, the page was redrawn / every second of a run
 //   mobile.tabs()                      Run / Preview or its view changed
+//   mobile.layers() / .photos()        what the 3D view / the frame viewer shows changed
 //
 // Screens are entries of the browser's history, so its Back button does what the back arrow does:
 // the list is /, a scan /#name, New scan /?screen=new (with #name: another video for that scan).
@@ -17,6 +18,7 @@ import { icon } from '/icons.js';
 import { phone, onPhone, phoneBar, sheet, pageItems, windowOpen, closeWindow, closeSheet } from '/phone.js';
 import { scanItems, checkUpload, uploadVideo, uploadNewScan, thumbUrl } from '/scanchooser.js';
 import { openExport } from '/export.js';
+import { phoneViews } from '/phoneviews.js';
 
 const enc = encodeURIComponent;
 const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -60,10 +62,12 @@ export function phoneScan(P) {
   }
   function giveBack() { for (const [node, mark] of homes) mark.replaceWith(node); homes.clear(); }
 
+  const add = (parent, html, first = false) => { const t = document.createElement('template'); t.innerHTML = html.trim(); const el = t.content.firstChild; first ? parent.prepend(el) : parent.append(el); return el; };
+  const views = phoneViews(P, { add, lend });
+
   function build() {
     if (built) return;
     built = true;
-    const add = (parent, html, first = false) => { const t = document.createElement('template'); t.innerHTML = html.trim(); const el = t.content.firstChild; first ? parent.prepend(el) : parent.append(el); return el; };
     const app = $('work').parentElement;
     add(app, `<main class="mp-screen" id="mpHome" hidden><div class="mp-scroll" id="mpCards"></div>
       <div class="mp-foot"><button type="button" class="mp-big main" id="mpNewBtn">${icon('plus')}New scan</button></div></main>`);
@@ -81,7 +85,7 @@ export function phoneScan(P) {
       <div class="mp-row" id="mpModeRow"><span class="muted">Options</span></div>
       <div id="mpStopBox"></div><div id="mpPark" hidden></div></div>`, true);
     add($('panePreview'), '<div class="mp-empty" id="mpEmpty" hidden><h2></h2><p class="muted"></p></div>');
-    add($('layers').parentElement, `<button type="button" class="mp-layers" id="mpLayersBtn" aria-expanded="false" aria-controls="layers">${icon('stack-2')}Layers</button>`, true);
+    views.build();
 
     $('mpNewBtn').addEventListener('click', () => newScan());
     $('mpTabs').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) P.showTab(b.dataset.tab); });
@@ -89,9 +93,6 @@ export function phoneScan(P) {
     for (const id of ['mpFilm', 'mpFile']) $(id).addEventListener('change', () => { const f = $(id).files[0]; $(id).value = ''; if (f) chosen(f); });
     $('mpName').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });  // Done closes the keyboard
     $('mpNewErr').addEventListener('click', (e) => { if (e.target.closest('[data-again]')) chosen(upload.file); });
-    $('mpLayersBtn').addEventListener('click', () => {
-      const on = $('layers').classList.toggle('open'); $('mpLayersBtn').setAttribute('aria-expanded', on);
-    });
     $('mpNow').addEventListener('click', onNow);
     $('mpStopBox').addEventListener('click', askStop);
     $('mpSteps').addEventListener('click', (e) => { const b = e.target.closest('[data-unfold]'); if (b) unfold(b.dataset.unfold); });
@@ -100,7 +101,7 @@ export function phoneScan(P) {
 
   onPhone((on) => {
     if (on) {
-      build();
+      build(); views.enter();
       lend($('modeTabs'), $('mpModeRow')); lend($('runMsg'), $('mpMsg')); lend($('drawer'), $('mpLog')); lend($('stepPage'), $('mpPark'));
       for (const n of [$('preset').closest('label'), $('checkBtn'), $('runBtn')]) lend(n, $('mpManual'));
       if (screen) {  // back from a wide window, or the first time in one that was wide: the scan open there
@@ -109,8 +110,8 @@ export function phoneScan(P) {
         nowKey = ''; changed(); P.relayout();
       }
     } else {
-      giveBack();
-      for (const id of ['mpHome', 'mpNew', 'mpTabs', 'mpProgress', 'mpEmpty', 'mpLayersBtn']) $(id).hidden = true;
+      giveBack(); views.leave();
+      for (const id of ['mpHome', 'mpNew', 'mpTabs', 'mpProgress', 'mpEmpty']) $(id).hidden = true;
       $('work').hidden = false; $('pv3d').classList.remove('mp-none'); $('pvFrames').classList.remove('mp-none');
       P.relayout();
     }
@@ -130,7 +131,8 @@ export function phoneScan(P) {
     if (!phone.on) return;
     closeSheet();
     $('mpHome').hidden = s !== 'home'; $('mpNew').hidden = s !== 'new'; $('work').hidden = s !== 'scan';
-    for (const id of ['mpTabs', 'mpProgress', 'mpLayersBtn']) $(id).hidden = s !== 'scan';
+    for (const id of ['mpTabs', 'mpProgress']) $(id).hidden = s !== 'scan';
+    if (s !== 'scan') views.shown(null);
     if (s === 'home') {
       phoneBar({ title: 'motiongrammetry', back: null, menu: () => pageItems('scan', !!sending()) });
       cards(); watchList();
@@ -153,7 +155,7 @@ export function phoneScan(P) {
       history[from]({ mp: 1, n: from === 'pushState' ? depth() + 1 : depth() }, '', url(name));
     }
     if (P.current !== name) { row = null; nowKey = ''; stopping = null; $('mpAll').open = false; if (P.current) P.deselect(); }
-    $('layers').classList.remove('open'); $('mpLayersBtn').setAttribute('aria-expanded', false);
+    views.fold();
     const w = P.scans.find((x) => x.name === name);
     const loaded = P.current === name ? null : P.select(name);
     P.showTab(tab || (w && status(w)[0] === 'ok' ? '3d' : 'progress'));
@@ -565,8 +567,10 @@ export function phoneScan(P) {
     $('pv3d').classList.toggle('mp-none', none); $('pvFrames').classList.toggle('mp-none', none);
     $('mpEmpty').querySelector('h2').textContent = photos ? 'No pictures yet' : 'Nothing in 3D yet';
     $('mpEmpty').querySelector('p').textContent = photos ? 'They appear once the first step is done.' : 'It appears once the cameras are placed.';
+    views.shown(s && !none && P.tab !== 'progress' ? P.tab : null);
   }
 
   screen ??= P.current ? 'scan' : 'home';
-  return { boot, open, home: goHome, changed, tick, tabs };
+  const ifOn = (fn) => () => { if (phone.on && built) fn(); };
+  return { boot, open, home: goHome, changed, tick, tabs, layers: ifOn(views.layers), photos: ifOn(views.photos) };
 }

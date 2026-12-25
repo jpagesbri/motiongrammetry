@@ -535,7 +535,11 @@ function defaultLayers(L) {
   ['custom', 'textured', 'clean', 'raw'].forEach((k) => { layerOn[k] = k === top; });
   layerOn.dense = top === 'dense';
   layerTop = top;
+  if (phone.on) onlyLayer(top);
 }
+// A phone shows one layer at a time (phoneviews.js), with the cameras or not.
+const ONE_OF = ADVANCED.filter((k) => k !== 'cameras');
+function onlyLayer(k) { ONE_OF.forEach((x) => { layerOn[x] = x === k; }); }
 let mobile = null;         // the phone's screens (phonescan.js), once the page has read the scans
 
 // ---------------------------------------------------------------- viewer
@@ -681,6 +685,7 @@ function flyToCamera(name) {
   const i = camData.findIndex((c) => c.name === name);
   if (i < 0) return;
   highlightCamera(i);
+  if (reloadScene.fitted) reloadScene.fitted.again = false;  // this view is the one to show, not the whole model
   const c = camData[i], M = c.world_from_cam;
   proj.set(false);  // through a real camera: perspective
   root.updateMatrixWorld(true);
@@ -690,6 +695,33 @@ function flyToCamera(name) {
   camera.position.copy(pos);
   controls.target.copy(pos.clone().addScaledVector(dir, extent * 0.4));
   camera.updateProjectionMatrix(); controls.update(); render();
+}
+// The camera drawn where you tap, or -1: the nearest within a finger's reach, unless the model hides it.
+function cameraAt(e) {
+  if (!layerObj.cameras?.visible) return -1;
+  const r = renderer.domElement.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, d = extent * 0.035;  // its size, as drawn (buildCameras)
+  camera.updateMatrixWorld(); root.updateMatrixWorld(true);
+  const place = (c, w, h) => new THREE.Vector3(...[0, 1, 2].map((k) => {  // a point of its drawing, in the scene
+    const M = c.world_from_cam[k]; return c.center[k] + M[0] * w + M[1] * h + M[2] * d * 0.7;
+  })).applyMatrix4(root.matrixWorld);
+  const onScreen = (v) => { const p = v.clone().project(camera); return [(p.x + 1) / 2 * r.width, (1 - p.y) / 2 * r.height, p.z]; };
+  picker.setFromCamera(new THREE.Vector2(x / r.width * 2 - 1, 1 - y / r.height * 2), camera);
+  const meshes = MESH_LAYERS.flatMap((k) => (layerObj[k]?.visible ? meshParts(layerObj[k]) : []));
+  const model = picker.intersectObjects(meshes, false)[0]?.distance ?? Infinity;
+  let best = -1, near = 1;
+  camData.forEach((c, i) => {
+    const mid = place(c, 0, 0), far = mid.distanceTo(camera.position);
+    if (far > model || (camera.isPerspectiveCamera && far < d * 2)) return;  // behind the model, or the one you look through
+    const [px, py, z] = onScreen(mid), [qx, qy] = onScreen(place(c, c.w / 2 / c.fx * d * 0.7, c.h / 2 / c.fy * d * 0.7));
+    const off = Math.hypot(px - x, py - y) / Math.max(24, Math.hypot(qx - px, qy - py));
+    if (z < 1 && off < near) { near = off; best = i; }
+  });
+  return best;
+}
+function tapModel(e) {  // on a phone (phoneviews.js): the floor being chosen, or a camera, which opens its photo
+  if (OR.picking) return floorAt(e);
+  const i = OR.active ? -1 : cameraAt(e), k = i < 0 ? -1 : wsState.frames.indexOf(camData[i].name);
+  if (k >= 0) { highlightCamera(i); openFrame(k); }
 }
 function fitView() {
   const box = new THREE.Box3();
@@ -787,16 +819,7 @@ function renderLayerToggles() {
     `<label class="${L[k] ? (old[k] ? 'old' : '') : 'na'}" data-row="${k}" ${L[k] && old[k] ? `title="Outdated: ${attr(old[k])}"` : ''}><input type="checkbox" data-layer="${k}" ${layerOn[k] ? 'checked' : ''} ${L[k] ? '' : 'disabled'}>
      ${label}${L[k] && old[k] ? `<span class="old-ico" data-outdated="${k}" role="img" aria-label="outdated: ${attr(old[k])}">${icon('clock-exclamation')}</span>` : ''}<span class="count" data-count="${k}" title="${k === 'cameras' ? 'cameras' : ['sparse', 'dense'].includes(k) ? 'points' : 'triangles'}"></span></label>`).join('')
     + (top && old[top] ? `<div class="old-top" id="layersOutdated" title="${attr(old[top])}">${icon('clock-exclamation')}<span>${topLabel} outdated</span></div>` : '');
-  el.querySelectorAll('input[data-layer]').forEach((cb) => cb.addEventListener('change', async () => {
-    const k = cb.dataset.layer; layerOn[k] = cb.checked;
-    if (cb.checked && !layerObj[k]) {
-      $('loading').style.display = 'block'; $('loading').textContent = `loading ${k}…`;
-      try { setLayer(k, ...(await (['sparse', 'dense'].includes(k) ? loadPoints(k) : loadMesh(k)))); }
-      catch (e) { $('runErr').textContent = e.message; }
-      $('loading').style.display = 'none';
-    } else if (layerObj[k]) { layerObj[k].visible = cb.checked; render(); }
-    refreshHoles(); refreshViewOpts();
-  }));
+  el.querySelectorAll('input[data-layer]').forEach((cb) => cb.addEventListener('change', () => switchLayer(cb.dataset.layer, cb.checked)));
   // restore counts of already-loaded layers
   for (const [k, o] of Object.entries(layerObj)) {
     if (!o) continue;
@@ -805,6 +828,30 @@ function renderLayerToggles() {
       : o.isPoints ? fmt(o.geometry.attributes.position.count) : '';
   }
   refreshViewOpts();
+}
+async function switchLayer(k, on) {  // show a layer, loaded the first time, or hide it
+  const name = current;
+  layerOn[k] = on; mobile?.layers();
+  if (on && !layerObj[k]) {
+    $('loading').style.display = 'block'; $('loading').textContent = `loading ${k}…`;
+    try {
+      const l = await (['sparse', 'dense'].includes(k) ? loadPoints(k) : loadMesh(k));
+      if (current !== name) return;  // left for another scan meanwhile
+      setLayer(k, ...l);
+    } catch (e) { $('runErr').textContent = e.message; if (phone.on) upToast(esc(`Not loaded: ${e.message}`), true); }
+    $('loading').style.display = 'none';
+  } else if (layerObj[k]) { layerObj[k].visible = on; render(); }
+  refreshHoles(); refreshViewOpts();
+}
+let sparseWas = true;  // the wide layout's Sparse points, while a phone shows one layer
+function onlyOne(on) {  // the phone layout started or stopped applying
+  if (on) { sparseWas = layerOn.sparse; const k = ONE_OF.find((x) => layerOn[x] && wsState?.layers[x]); if (k) showLayer(k); }
+  else { switchLayer('sparse', sparseWas && !!wsState?.layers.sparse); layerOn.sparse = sparseWas; renderLayerToggles(); }
+}
+function showLayer(k) {  // this one alone, on a phone
+  onlyLayer(k);
+  ONE_OF.forEach((x) => { if (x !== k && layerObj[x]) layerObj[x].visible = false; });
+  return switchLayer(k, true);
 }
 $('ptSize').addEventListener('input', () => {
   ['sparse', 'dense'].forEach((k) => { if (layerObj[k]) layerObj[k].material.size = extent * 0.003 * +$('ptSize').value; });
@@ -873,7 +920,7 @@ function setDisplay(d) {
   display = d; vs.setDisplay(d);
   try { localStorage.setItem('mg.display', d); } catch {}
   MESH_LAYERS.forEach((k) => layerObj[k] && applyDisplay(layerObj[k]));
-  render();
+  render(); mobile?.layers();
 }
 
 // The Layers box's bottom (static/viewsettings.js, as in the editor): View options, folded to one line,
@@ -889,7 +936,7 @@ $('vsParts').remove();
 function refreshViewOpts() {
   const shown = (k) => !!(layerOn[k] && layerObj[k]?.visible);
   $('ptRow').hidden = !(shown('sparse') || shown('dense'));
-  vs.refresh();
+  vs.refresh(); mobile?.layers();
 }
 
 // Holes: edges that border a single triangle, drawn in orange on the top visible mesh. Vertices are
@@ -1015,7 +1062,8 @@ function makeFront() {  // the side being looked at becomes the front (+Z, what 
 function armFloor(on) {
   OR.picking = on;
   $('orFloor').classList.toggle('armed', on);
-  $('orFloor').textContent = on ? 'Click the spot… (Esc)' : 'Click the floor…';
+  $('orFloor').textContent = phone.on ? (on ? 'Tap the spot…' : 'Tap the floor…') : on ? 'Click the spot… (Esc)' : 'Click the floor…';
+  const help = $('orHelp').firstChild; help.data = help.data.replace(/(Click|Tap) a flat/, `${phone.on ? 'Tap' : 'Click'} a flat`);
   view.classList.toggle('picking', on);
 }
 function areaNormal(hit) {  // the surface's direction around the clicked point (not one noisy triangle)
@@ -1038,7 +1086,7 @@ async function floorAt(e) {
   pivot.updateMatrixWorld(true);
   const objs = MESH_LAYERS.flatMap((k) => (layerObj[k]?.visible ? meshParts(layerObj[k]) : []));
   const hit = picker.intersectObjects(objs, false)[0];
-  if (!hit) { $('orMsg').textContent = objs.length ? 'that missed the model: click on it' : 'show a mesh layer first'; return; }
+  if (!hit) { $('orMsg').textContent = objs.length ? `that missed the model: ${phone.on ? 'tap' : 'click'} on it` : 'show a mesh layer first'; return; }
   recentrePivot();
   const n = areaNormal(hit);
   if (n.dot(camera.position.clone().sub(hit.point)) < 0) n.negate();  // the side you clicked faces you
@@ -1082,10 +1130,10 @@ async function restOnHull(objs) {
   }
   return moved;
 }
-let downAt = null;
+let downAt = null;  // (on a phone: tapModel)
 renderer.domElement.addEventListener('pointerdown', (e) => { downAt = [e.clientX, e.clientY]; });
 renderer.domElement.addEventListener('pointerup', (e) => {
-  if (OR.picking && downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) < 5) floorAt(e);
+  if (OR.picking && downAt && !phone.on && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) < 5) floorAt(e);
   downAt = null;
 });
 async function setHandles(h) {
@@ -1178,19 +1226,20 @@ $('orDrop').addEventListener('click', () => { orientBegin(); settle(false, true)
 $('orSave').addEventListener('click', orientSave);
 $('orCancel').addEventListener('click', () => { orientEnd(null); $('orMsg').textContent = ''; if (placed) orientBegin(); else { orientOpen = false; orientHome(); } });
 $('orReset').addEventListener('click', orientReset);
-setHandles('off');
+setHandles('off'); armFloor(false);
 
 // ---------------------------------------------------------------- frame viewer
 // Every keyframe big, with its mask as an overlay, a before/after slider, side by side or alone,
 // and per-frame flags (blur, no camera, mask missing or jumping) to find the bad ones quickly.
-const FV = { i: 0, mode: 'overlay', filter: 'all', stats: null, statsFor: null, img: null, mask: null, layer: null,
-             loadedFor: null, zoom: 1, ox: 0, oy: 0, split: 0.5 };
-try { FV.mode = localStorage.getItem('mg.fv') || FV.mode; } catch {}
+const FV = { i: 0, mode: 'overlay', filter: 'all', stats: null, statsFor: null, pic: null,
+             loadedFor: null, zoom: 1, ox: 0, oy: 0, split: 0.5, slide: 0 };  // slide: how far a phone's swipe has pulled it
+try { FV.mode = localStorage.getItem('mg.fv') || (phone.on ? 'photo' : FV.mode); } catch {}
+const fvMode = () => (phone.on && ['compare', 'side'].includes(FV.mode) ? 'overlay' : FV.mode);  // a phone has Photo, Subject and Mask
 function fvOpen() {
   if (!current || !wsState) return;
-  document.querySelectorAll('#fvSeg button').forEach((b) => b.classList.toggle('on', b.dataset.fv === FV.mode));
+  document.querySelectorAll('#fvSeg button').forEach((b) => b.classList.toggle('on', b.dataset.fv === fvMode()));
   document.querySelectorAll('#fvFilter button').forEach((b) => b.classList.toggle('on', b.dataset.ff === FV.filter));
-  $('fvStage').classList.toggle('compare', FV.mode === 'compare');
+  $('fvStage').classList.toggle('compare', fvMode() === 'compare');
   fvStats(); fvLoad();
 }
 async function fvStats() {
@@ -1236,6 +1285,11 @@ function fvStep(d) {
   const at = k < 0 ? l.length : k, cur = l[at] === FV.i ? at : (d > 0 ? at - 1 : at);
   fvGo(l[Math.max(0, Math.min(l.length - 1, cur + d))]);
 }
+function fvBeside(d) {  // the keyframe before (-1) or after (1) this one, among those stepped through; null at the ends
+  const l = fvList(), k = l.indexOf(FV.i);
+  return k < 0 ? null : l[k + d] ?? null;
+}
+function openFrame(k) { showG('preview'); FV.filter = 'all'; showPv('frames'); fvGo(k); }  // from a camera, in 3D or on the path
 function openFrames(filter = 'all') {
   showG('preview'); FV.filter = filter;
   if (filter === 'flagged') FV.pendingFlagged = true;
@@ -1248,21 +1302,39 @@ const loadImg = (src, fallback) => new Promise((ok) => {
   im.onerror = () => { if (fallback) { im.onerror = () => ok(null); im.src = fallback; fallback = null; } else ok(null); };
   im.src = src;
 });
+// A keyframe's photo and mask, loading or loaded: kept for the one shown and, on a phone, the two a swipe
+// away. Until the photo is there a phone has its thumbnail.
+const fvPics = new Map();
+const fvKey = (i) => `${current}/${wsState.frames[i]}/${lastVersion}`;
+function fvPic(i) {
+  const key = fvKey(i), name = wsState.frames[i];
+  if (fvPics.has(key)) return fvPics.get(key);
+  const small = phone.on ? filmThumbs()[i]?.querySelector('img') : null;
+  const p = { img: small?.complete && small.naturalWidth ? small : null, mask: null, layer: null, done: false };
+  const base = `/api/workspaces/${current}`, f = encodeURIComponent(name);
+  p.loaded = Promise.all([loadImg(`${base}/image/frames/${f}?v=${lastVersion}`, `${base}/thumb/frames/${f}`),
+    wsState.masks.includes(name) ? loadImg(`${base}/image/masks/${f}?v=${lastVersion}`, `${base}/thumb/masks/${f}`) : null])
+    .then(([img, mask]) => { Object.assign(p, { img, mask, done: true }); if (!img) fvPics.delete(key); });
+  fvPics.set(key, p);
+  return p;
+}
 async function fvLoad() {
   const name = wsState?.frames[FV.i];
   $('fvHint').hidden = !!name; $('fvHint').textContent = 'no keyframes yet: run the frames step';
-  if (!name) { FV.img = null; fvDraw(); fvInfo(); return; }
-  const want = `${current}/${name}/${lastVersion}`;
+  if (!name) { FV.pic = null; fvDraw(); fvInfo(); return; }
+  const want = fvKey(FV.i);
   fvInfo();
   if (FV.loadedFor === want) { fvDraw(); return; }
   FV.loadedFor = want;
-  const base = `/api/workspaces/${current}`, f = encodeURIComponent(name);
-  const [img, mask] = await Promise.all([loadImg(`${base}/image/frames/${f}?v=${lastVersion}`, `${base}/thumb/frames/${f}`),
-    wsState.masks.includes(name) ? loadImg(`${base}/image/masks/${f}?v=${lastVersion}`, `${base}/thumb/masks/${f}`) : null]);
+  const p = fvPic(FV.i);
+  if (phone.on) { FV.pic = p; fvDraw(); }
+  await p.loaded;
   if (FV.loadedFor !== want) return;  // moved on meanwhile
-  FV.img = img; FV.mask = mask;
-  FV.layer = img && mask ? overlayLayer(mask, img.naturalWidth, img.naturalHeight) : null;
+  FV.pic = p;
   fvDraw();
+  const near = phone.on ? [-1, 1].map(fvBeside).filter((i) => i != null) : [], keep = new Set([want, ...near.map(fvKey)]);
+  for (const k of fvPics.keys()) if (!keep.has(k)) fvPics.delete(k);
+  near.forEach(fvPic);
 }
 function overlayLayer(mask, w, h) {  // the background veiled, the subject tinted blue
   const a = document.createElement('canvas'); a.width = w; a.height = h;
@@ -1279,11 +1351,11 @@ function overlayLayer(mask, w, h) {  // the background veiled, the subject tinte
   g.drawImage(a, 0, 0);
   return c;
 }
-function fvGeom() {
-  const st = $('fvStage'), W = st.clientWidth, H = st.clientHeight, img = FV.img;
+function fvGeom(img = FV.pic?.img) {
+  const st = $('fvStage'), W = st.clientWidth, H = st.clientHeight;
   if (!img) return null;
-  const iw = img.naturalWidth, ih = img.naturalHeight, side = FV.mode === 'side', gap = side ? Math.round(iw * 0.02) : 0;
-  const tw = side ? 2 * iw + gap : iw, s = Math.min(W / tw, H / ih) * 0.97 * FV.zoom;
+  const iw = img.naturalWidth, ih = img.naturalHeight, side = fvMode() === 'side', gap = side ? Math.round(iw * 0.02) : 0;
+  const tw = side ? 2 * iw + gap : iw, s = Math.min(W / tw, H / ih) * (phone.on ? 1 : 0.97) * FV.zoom;
   return { W, H, iw, ih, gap, s, x0: (W - tw * s) / 2 + FV.ox, y0: (H - ih * s) / 2 + FV.oy };
 }
 function fvDraw() {
@@ -1293,22 +1365,29 @@ function fvDraw() {
   if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
   const g = cv.getContext('2d');
   g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#090b0e'; g.fillRect(0, 0, cv.width, cv.height);
-  const G = fvGeom(); if (!G) return;
-  const { iw, ih, gap, s, x0, y0 } = G, img = FV.img;
-  g.setTransform(dpr * s, 0, 0, dpr * s, dpr * x0, dpr * y0);  // image pixels from here on
+  fvPaint(g, dpr, FV.pic, FV.slide);
+  const next = FV.slide ? fvBeside(FV.slide < 0 ? 1 : -1) : null;  // a swipe: the one coming in
+  if (next != null) fvPaint(g, dpr, fvPic(next), FV.slide + (FV.slide < 0 ? W : -W));
+}
+function fvPaint(g, dpr, pic, slide) {
+  const mode = fvMode(), G = fvGeom(pic?.img); if (!G || (mode === 'mask' && !pic.done)) return;
+  const { iw, ih, gap, s, x0, y0 } = G, { img, mask } = pic;
+  if (mask && (mode === 'overlay' || mode === 'compare')) pic.layer ||= overlayLayer(mask, iw, ih);
+  g.setTransform(dpr * s, 0, 0, dpr * s, dpr * (x0 + slide), dpr * y0);  // image pixels from here on
   g.imageSmoothingQuality = 'high';
   const noMask = () => { g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(0, 0, iw, ih); };
-  if (FV.mode === 'mask') { if (FV.mask) g.drawImage(FV.mask, 0, 0, iw, ih); else noMask(); }
+  if (mode === 'mask') { if (mask) g.drawImage(mask, 0, 0, iw, ih); else noMask(); }
   else g.drawImage(img, 0, 0);
-  if (FV.mode === 'overlay' && FV.layer) g.drawImage(FV.layer, 0, 0);
-  if (FV.mode === 'side') { if (FV.mask) g.drawImage(FV.mask, iw + gap, 0, iw, ih); else { g.fillStyle = '#161a21'; g.fillRect(iw + gap, 0, iw, ih); } }
-  if (FV.mode === 'compare' && FV.layer) {
+  if (mode === 'overlay' && pic.layer) g.drawImage(pic.layer, 0, 0);
+  if (mode === 'side') { if (mask) g.drawImage(mask, iw + gap, 0, iw, ih); else { g.fillStyle = '#161a21'; g.fillRect(iw + gap, 0, iw, ih); } }
+  if (mode === 'compare' && pic.layer) {
     const x = Math.round(iw * FV.split);
-    g.save(); g.beginPath(); g.rect(x, 0, iw - x, ih); g.clip(); g.drawImage(FV.layer, 0, 0); g.restore();
+    g.save(); g.beginPath(); g.rect(x, 0, iw - x, ih); g.clip(); g.drawImage(pic.layer, 0, 0); g.restore();
     g.fillStyle = '#ffffff'; g.fillRect(x - 1 / s, 0, 2 / s, ih);
   }
 }
 function fvInfo() {
+  mobile?.photos();
   const n = wsState?.frames.length || 0, name = wsState?.frames[FV.i], l = fvList();
   $('fvPos').textContent = !n ? '' : FV.filter === 'flagged' ? `${Math.max(0, l.indexOf(FV.i)) + 1} of ${l.length} flagged` : `${FV.i + 1} / ${n}`;
   if (!name) { $('fvInfo').innerHTML = ''; return; }
@@ -1316,7 +1395,7 @@ function fvInfo() {
   const chip = (cls, t) => `<span class="chip ${cls}">${esc(t)}</span>`;
   $('fvInfo').innerHTML = [`<b>${esc(name)}</b>`,
     localSharp(FV.i) != null ? chip('', `sharpness ${localSharp(FV.i).toFixed(2)}× its neighbours`) : '',
-    r?.coverage != null ? chip('', `subject ${(100 * r.coverage).toFixed(0)}% of the frame`) : !wsState.masks.includes(name) ? chip('', 'no mask yet') : '',
+    r?.coverage != null ? chip('', `subject ${(100 * r.coverage).toFixed(0)}% of the frame`) : !wsState.masks.includes(name) ? chip('none', 'no mask yet') : '',
     r?.posed != null ? chip(r.posed ? 'ok' : 'bad', r.posed ? 'camera placed' : 'no camera position') : '',
     ...flags.filter(([, t]) => t !== 'no camera position').map(([c, t]) => chip(c, t)),
     FV.filter === 'flagged' && !l.length && FV.stats ? '<span class="muted">nothing flagged: every keyframe looks fine</span>' : '',
@@ -1340,6 +1419,7 @@ function fvTrack() {  // subject coverage per keyframe, flagged ones in red, the
 }
 let fvDrag = null;
 $('fvCanvas').addEventListener('pointerdown', (e) => {
+  if (phone.on) return;  // its fingers: phoneviews.js
   $('fvCanvas').setPointerCapture(e.pointerId);
   fvDrag = { x: e.clientX, y: e.clientY, ox: FV.ox, oy: FV.oy, pan: FV.mode !== 'compare' || e.shiftKey || e.button !== 0 };
   if (!fvDrag.pan) fvSplitAt(e);
@@ -1358,11 +1438,14 @@ $('fvCanvas').addEventListener('wheel', (e) => {
   e.preventDefault();
   const G = fvGeom(); if (!G) return;
   const r = $('fvCanvas').getBoundingClientRect(), mx = e.clientX - r.left - G.W / 2, my = e.clientY - r.top - G.H / 2;
-  const k = Math.exp(-e.deltaY * 0.0015), z = Math.max(1, Math.min(12, FV.zoom * k)), f = z / FV.zoom;
-  FV.ox = mx - (mx - FV.ox) * f; FV.oy = my - (my - FV.oy) * f; FV.zoom = z;  // zoom about the cursor
-  if (z === 1) FV.ox = FV.oy = 0;
+  fvZoomAt(mx, my, Math.exp(-e.deltaY * 0.0015));
   fvDraw();
 }, { passive: false });
+function fvZoomAt(mx, my, k) {  // by k about the cursor or the fingers, given from the middle
+  const z = Math.max(1, Math.min(12, FV.zoom * k)), f = z / FV.zoom;
+  FV.ox = mx - (mx - FV.ox) * f; FV.oy = my - (my - FV.oy) * f; FV.zoom = z;
+  if (z === 1) FV.ox = FV.oy = 0;
+}
 $('fvCanvas').addEventListener('dblclick', () => { FV.zoom = 1; FV.ox = FV.oy = 0; fvDraw(); });
 const trackPick = (e) => { const r = $('fvTrack').getBoundingClientRect(), n = wsState?.frames.length || 0; if (n) fvGo(Math.floor((e.clientX - r.left) / r.width * n)); };
 $('fvTrack').addEventListener('pointerdown', (e) => { $('fvTrack').setPointerCapture(e.pointerId); trackPick(e); $('fvTrack').onpointermove = trackPick; });
@@ -1664,7 +1747,7 @@ const asRender = renderRun;
 function overviewPage(main) {
   const gen = optSpec.filter((o) => o.stages.includes('*'));
   main.innerHTML = `<div class="ph"><h3>All steps</h3><span class="muted">${current ? esc(current) : 'no scan selected'}</span></div>
-    ${hint('all-steps', 'Each step\'s result and warnings. Tick steps on the left and press <b>Run selected</b>; click a step for its options.', 'p')}
+    ${hint('all-steps', `Each step's result and warnings. Tick steps ${phone.on ? 'below' : 'on the left'} and press <b>Run selected</b>; ${phone.on ? 'tap' : 'click'} a step for its options.`, 'p')}
     <div class="banner" id="banner" hidden></div><div class="stages" id="stages"></div>
     <h4>General options</h4>${optRows(gen, false)}`;
   bindOpts(main);
@@ -1894,7 +1977,7 @@ function viewPath() {
   const toScene = (c) => { if (!sceneT) return c; const v = new THREE.Vector3(...c).applyMatrix4(sceneT); return [v.x, v.y, v.z]; };
   openPathView({ path: wsState?.manifest?.sfm?.camera_path || {}, frames: wsState?.frames || [], cams: camData || [], toScene,
     thumb: (name) => `/api/workspaces/${encodeURIComponent(current)}/thumb/frames/${encodeURIComponent(name)}`,
-    onPick: (k) => { showG('preview'); FV.filter = 'all'; showPv('frames'); fvGo(k); } });
+    onPick: openFrame });
 }
 document.addEventListener('click', (e) => { if (e.target.closest('[data-viewpath]')) viewPath(); });
 function bindNotes(box, st, tips, assisted) {
@@ -2458,7 +2541,7 @@ function setLogMode(mode) {
   logTabs.select(mode === 'history' ? 'history' : 'live');
   $('history').hidden = mode !== 'history';
   if (mode === 'live') { $('logTitle').textContent = ''; $('log').textContent = ''; jobSince = 0; }
-  if (mode === 'history') { $('logTitle').textContent = 'click a run to open its log'; refreshHistory(); }
+  if (mode === 'history') { $('logTitle').textContent = `${phone.on ? 'tap' : 'click'} a run to open its log`; refreshHistory(); }
 }
 
 let filmKey = '', filmScan = null;
@@ -2476,10 +2559,10 @@ function renderFilm() {
       ${masks.has(n) ? `<img class="mask" loading="lazy" src="/api/workspaces/${current}/thumb/masks/${n}">` : ''}
       <span>${i}</span></div>`).join('') : '<span class="muted">no keyframes yet</span>';
   $('strip').querySelectorAll('[data-frame]').forEach((el, i) => {
-    el.addEventListener('click', () => selectFrame(i));
-    el.addEventListener('dblclick', () => { openFrames('all'); fvGo(i); });
+    el.addEventListener('click', () => (phone.on ? fvGo(i) : selectFrame(i)));  // a phone has the strip in Photos
+    el.addEventListener('dblclick', () => { if (!phone.on) { openFrames('all'); fvGo(i); } });
   });
-  filmUi();
+  filmUi(); mobile?.photos();
 }
 
 // ---------------------------------------------------------------- keyframe player
@@ -2712,7 +2795,15 @@ mobile = phoneScan({
   api, select, deselect, refreshList, refreshState, pages, curPage, goPage, pageLabel, pageState, tickStage, stageAdvice, stageResult,
   timeFor, noteHtml, dur, viewSteps, trackLines, say: (html) => upToast(html, true),
   showTab(t) { if (t !== 'progress') showPv(t === 'photos' ? 'frames' : '3d'); showG(t === 'progress' ? 'run' : 'preview'); },
-  relayout: () => { layoutG(); if (current) renderRun(); },
+  relayout: () => {
+    onlyOne(phone.on); armFloor(OR.picking);
+    if (!phone.on && wsState) { filmKey = ''; renderFilm(); }  // the strip is back under the 3D view, with its own selection
+    layoutG(); if (current) renderRun();
+  },
+  // 3D and Photos (phoneviews.js)
+  onPhone: () => phone.on, tapModel, showLayer, switchLayer, setDisplay, layerOn, orient: () => $('orientBtn').click(),
+  get display() { return display; }, get orientDirty() { return OR.dirty; },
+  photo: { FV, flags: fvFlags, draw: fvDraw, step: fvStep, beside: fvBeside, geom: fvGeom, zoomAt: fvZoomAt },
   runStages: (stages) => runStages(stages, true),
   choose(key, v) { AS[key] = v; asApplyChoices(); renderRun(); },
   elapsed(st) {  // seconds a running step has taken, on the server's clock when its log says when it started

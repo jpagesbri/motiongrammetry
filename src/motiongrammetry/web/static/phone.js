@@ -16,7 +16,7 @@
 import { icon, loadIcons } from '/icons.js';
 
 const PHONE_ICONS = ['chevron-left', 'dots-vertical', 'plus', 'list-check', 'cube', 'photo', 'video', 'folder', 'pencil',
-  'download', 'trash', 'copy', 'info-circle', 'stack-2', 'check'];
+  'download', 'trash', 'copy', 'info-circle', 'check'];
 const media = matchMedia(document.getElementById('phoneCss').media);
 const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
