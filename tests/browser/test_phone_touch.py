@@ -57,7 +57,7 @@ def look(page):
 
 def in_3d(page):
     progress(page, tab="3d")
-    expect(page.locator("#mpLayer")).to_have_text("Coloured model")
+    expect(page.locator("#mpLayers [aria-pressed=true]")).to_have_text("Colour")
     expect(page.locator("#loading")).to_be_hidden()
     return Fingers(page)
 
@@ -109,6 +109,7 @@ def test_one_finger_turns_two_move_and_zoom_and_the_button_puts_it_back(page, ap
 
 def test_tapping_a_camera_opens_its_photo_a_turn_or_a_pinch_over_it_does_not(page, app):
     f = in_3d(page)
+    page.locator("#mpCams").tap()
     from_further(page, f)
     c = cameras(page)[0]
     at, here = (c["x"], c["y"]), page.locator("[data-tab='3d']")
@@ -132,16 +133,15 @@ def test_tapping_a_camera_opens_its_photo_a_turn_or_a_pinch_over_it_does_not(pag
 def test_no_camera_opens_through_the_model_or_when_they_are_off(page, app):
     f = in_3d(page)
     x, y = middle(page, "#view canvas")
+    page.locator("#mpCams").tap()
     f.pinch(x, y, 40, 160)  # the model fills the middle
     look(page)
     here = page.locator("[data-tab='3d']")
     page.touchscreen.tap(x, y)
     expect(here).to_have_attribute("aria-current", "")
     page.locator("#view .vfit").tap()
-    page.locator("#mpGrab").tap()
     page.locator("#mpCams").tap()
-    expect(page.locator("#mpCams")).not_to_be_checked()
-    page.locator("#mpGrab").tap()
+    expect(page.locator("#mpCams")).to_have_attribute("aria-pressed", "false")
     from_further(page, f)
     c = cameras(page)[0]
     page.touchscreen.tap(c["x"], c["y"])
@@ -149,32 +149,32 @@ def test_no_camera_opens_through_the_model_or_when_they_are_off(page, app):
     expect(here).to_have_attribute("aria-current", "")
 
 
-def test_the_panel_opens_on_a_tap_or_a_pull_and_shows_one_layer_at_a_time(page, app):
+def test_the_layers_are_in_a_row_and_the_look_behind_its_button(page, app):
     f = in_3d(page)
-    grab, inside = page.locator("#mpGrab"), page.locator("#mpPanelIn")
-    expect(inside).to_be_hidden()
-    expect(page.locator("#mpPanel")).to_have_text("Coloured model", use_inner_text=True)  # closed: the name, nothing else
+    options, card = page.locator("#mpGrab"), page.locator("#mpPanelIn")
+    expect(card).to_be_hidden()
+    row = page.locator("#mpLayers button")
+    expect(row).to_have_text(["Colour", "Plain", "Points"])  # only what there is, one tap away
     assert look(page)["on"] == ["Mesh"]  # and it is alone: no points around it
-    grab.tap()
-    expect(inside).to_be_visible()
-    grab.tap()
-    expect(inside).to_be_hidden()
-    x, y = middle(page, "#mpGrab")
-    f.gesture(((x, y), (x, y - 80)))
-    expect(inside).to_be_visible()
-    x, y = middle(page, "#mpGrab")
-    f.gesture(((x, y), (x, y + 80)))
-    expect(inside).to_be_hidden()
-    grab.tap()
-    chips = page.locator("#mpLayers button")
-    expect(chips).to_have_text(["Coloured model", "Plain model", "Points"])  # only what there is
-    for name, kind in (("Plain model", "Mesh"), ("Points", "Points"), ("Coloured model", "Mesh")):
-        chips.filter(has_text=name).tap()
+    options.tap()
+    expect(card).to_be_visible()
+    options.tap()
+    expect(card).to_be_hidden()
+    options.tap()
+    page.touchscreen.tap(*middle(page, "#view canvas"))  # beside it: closes it, and nothing else
+    expect(card).to_be_hidden()
+    expect(page.locator("[data-tab='3d']")).to_have_attribute("aria-current", "")
+    x, y = middle(page, "#mpLayers")
+    before = look(page)
+    f.gesture(((x, y - 60), (x + 60, y - 60)))  # just over the row, the model still turns
+    assert look(page)["at"] != before["at"]
+    options.tap()
+    for name, kind in (("Plain", "Mesh"), ("Points", "Points"), ("Colour", "Mesh")):
+        row.filter(has_text=name).tap()
         expect(page.locator("#mpLayers [aria-pressed=true]")).to_have_text(name)
-        expect(page.locator("#mpLayer")).to_have_text(name)
         page.wait_for_function(f"(k) => {{ const on = ({VIEW})().on; return on.length === 1 && on[0] === k; }}", arg=kind)
         expect(page.locator("#mpLook button").first).to_be_enabled(enabled=kind == "Mesh")
-    for look_ in ("Wireframe", "Plain", "Colours"):
+    for look_ in ("Wireframe", "Grey", "Colours"):
         page.locator("#mpLook button", has_text=look_).tap()
         expect(page.locator("#mpLook [aria-pressed=true]")).to_have_text(look_)
     page.locator("#viewOptsTog").tap()
@@ -183,7 +183,23 @@ def test_the_panel_opens_on_a_tap_or_a_pull_and_shows_one_layer_at_a_time(page, 
     stays_put(page)
 
 
-def test_the_edited_model_and_what_is_out_of_date_are_in_the_panel(page, app):
+def test_the_model_opens_alone_and_a_button_shows_the_cameras(page, app, size):
+    in_3d(page)
+    button, shown = page.locator("#mpCams"), "() => document.querySelector('#layers input[data-layer=cameras]').checked"
+    expect(button).to_have_attribute("aria-pressed", "false")
+    assert not page.evaluate(shown)
+    button.tap()
+    expect(button).to_have_attribute("aria-pressed", "true")
+    button.tap()
+    expect(button).to_have_attribute("aria-pressed", "false")
+    page.set_viewport_size({"width": 1280, "height": 800})  # wide: its Layers box, with the cameras as always
+    expect(button).to_be_hidden()
+    page.wait_for_function(shown)
+    page.set_viewport_size({"width": size[0], "height": size[1]})
+    expect(button).to_have_attribute("aria-pressed", "false")
+
+
+def test_the_edited_model_and_what_is_out_of_date_are_in_the_row(page, app):
     ws = Workspace(app.root / SCAN)
     (ws.mesh / "custom").mkdir()
     shutil.copy(ws.mesh / "mesh_clean.ply", ws.mesh / "custom" / "mesh_clean.ply")
@@ -192,14 +208,11 @@ def test_the_edited_model_and_what_is_out_of_date_are_in_the_panel(page, app):
     later = time.time() + 60
     os.utime(ws.root / ".stamps" / "mask", (later, later))
     progress(page, tab="3d")
-    expect(page.locator("#mpLayer")).to_have_text("Edited model")
-    page.locator("#mpGrab").tap()
+    expect(page.locator("#mpLayers [aria-pressed=true]")).to_have_text("Edited")
     marked = page.locator("#mpLayers button:has(.icon-clock-exclamation)")
-    expect(marked.filter(has_text="Coloured model")).to_have_count(1)
-    marked.filter(has_text="Coloured model").tap()
+    expect(marked.filter(has_text="Colour")).to_have_count(1)
+    marked.filter(has_text="Colour").tap()
     expect(page.locator("#mpOld")).to_have_text("Out of date: made before the masks changed: re-run from SfM.")
-    page.locator("#mpGrab").tap()
-    expect(page.locator("#mpOldIco")).to_be_visible()  # closed too
     fits(page, "out of date")
 
 
@@ -548,7 +561,7 @@ def test_each_view_has_one_hint_until_it_is_touched(page, app):
     page.locator("[data-tab='3d']").tap()  # left without touching it: it was shown
     expect(hint).to_have_count(0)
     page.reload()
-    expect(page.locator("#mpLayer")).to_have_text("Coloured model")
+    expect(page.locator("#mpLayers [aria-pressed=true]")).to_have_text("Colour")
     page.locator("[data-tab=photos]").tap()
     expect(page.locator("#fvPos")).to_have_text(f"1 / {N}")
     expect(hint).to_have_count(0)

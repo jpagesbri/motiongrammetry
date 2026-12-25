@@ -99,8 +99,8 @@ const PHONE = {
   ] },
   'scan-3d': { label: '3D', items: [
     'One finger turns the model, two move and zoom it. The button at the top right brings all of it back into view.',
-    'The line at the bottom says what you see: tap it, or pull it up, to choose the model, the raw mesh or the points, and how it looks. A clock marks what is out of date.',
-    '<b>Show where you filmed from</b> draws a small camera for each photo: tap one to open its photo.',
+    'The row at the bottom chooses what you see: the model in colour or plain, the raw mesh, or the points. A clock marks what is out of date. The button beside it has the look and which way is up.',
+    'The camera button shows where you filmed from, with a small camera for each photo: tap one to open its photo.',
     '<b>Which way is up</b>, in the same place, sets how the model stands. <b>View options</b> marks its holes, or sizes the points.',
     '<b>Persp / Ortho</b>: how depth is drawn. In Ortho, sizes and parallel lines stay true.',
   ] },
