@@ -12,6 +12,9 @@ services:
       dockerfile: docker/Dockerfile
     # your user, so the scans it writes are yours on the host
     user: "${MG_UID:-1000}:${MG_GID:-1000}"
+    environment:
+      # extra names the app may be opened at (install.sh --allow-host), comma-separated
+      MG_ALLOW_HOSTS: ${MG_ALLOW_HOSTS:-}
     ports:
       - "127.0.0.1:${MG_PORT:-8765}:8765"
     volumes:

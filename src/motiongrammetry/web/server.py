@@ -60,10 +60,18 @@ Preview data is served in the raw SfM frame together with one 4x4 "scene" transf
                                             each Sanitize mesh fix would take (meshfix.inspect / estimates)
   GET  /api/workspaces/<ws>/edit/check?what=paint|edits  problems of the saved mesh that break or spoil
                                             texturing: the textured model painted, or the edited mesh
+
+Requests from other websites are refused (403): the Host must be this computer (localhost, an IP address)
+or a name allowed with --host, --allow-host or MG_ALLOW_HOSTS, and a POST or PUT must come from the app's
+own pages (Origin) or from no page at all (curl). See Access.
+
+Responses are HTTP/1.1, since browsers revalidate with an ETag only then, but each closes its connection:
+what is left of a refused request's body can never be read as the next request.
 """
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import os
@@ -102,6 +110,92 @@ PROGRESS = [
     re.compile(r"Processed file \[(\d+)/(\d+)\]"),
     re.compile(r"Matching block \[(\d+)/\d+, (\d+)/\d+\]"),
 ]
+
+
+# ---- who may talk to the server ---------------------------------------------------------------
+# The app has no login, so a website open in the same browser must not reach it. Two ways in:
+# - a request sent straight to it (a form, fetch): its Origin is that website's, not this server's;
+# - DNS rebinding (the website's own name made to resolve to this computer, so the browser takes the app
+#   for part of that site): the Host is that name. An address can't be rebound, so IP literals pass.
+HOST_LABEL = re.compile(r"[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?")
+DEFAULT_PORT = {"http": 80, "https": 443}
+
+
+def _split_host(value: str | None) -> tuple[str, int | None] | None:
+    """A Host header, or an Origin's host[:port], as (name, port or None): the name in lower case with no
+    trailing dot, an address in its canonical form. None when it is neither a name nor an address."""
+    m = re.fullmatch(r"(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(?::([0-9]{1,5}))?", (value or "").strip())
+    if not m:
+        return None
+    name, port = m[1].lower(), int(m[2]) if m[2] else None
+    if name.startswith("["):
+        try:
+            name = str(ipaddress.IPv6Address(name[1:-1]))
+        except ValueError:
+            return None
+    else:
+        name = name.removesuffix(".")
+        if len(name) > 253 or not all(HOST_LABEL.fullmatch(x) for x in name.split(".")):
+            return None
+    return name, port
+
+
+def _is_ip(name: str) -> bool:
+    try:
+        ipaddress.ip_address(name)
+    except ValueError:
+        return False
+    return True
+
+
+def allowed_hosts(names) -> frozenset[str]:
+    """The extra names the app may be opened at, checked: a name only, as in my-pc.example.ts.net."""
+    out = set()
+    for name in names:
+        host = _split_host(name)
+        if not host or host[1] is not None:
+            raise ValueError(f"not a host name to allow: {name!r}. Give only the name, as in my-pc.example.ts.net "
+                             "(no https://, port, path or *)")
+        out.add(host[0])
+    return frozenset(out)
+
+
+class Access:
+    """Which requests are the user's own: see check()."""
+
+    def __init__(self, hosts=()):
+        self.hosts = allowed_hosts(hosts)
+
+    def check(self, method: str, headers) -> str | None:
+        """Why the request is refused, or None. The message repeats a Host only when it is a plain host
+        name: it goes into commands to copy."""
+        hosts, origins = headers.get_all("Host") or [], headers.get_all("Origin") or []
+        host = _split_host(hosts[0]) if len(hosts) == 1 else None
+        if not host:
+            return "Refused: the request doesn't say which address it was sent to (its Host header is missing or not valid)."
+        name = host[0]
+        if not (name == "localhost" or _is_ip(name) or name in self.hosts):
+            return (f"Refused: motiongrammetry is not set up to be opened as {name}.\n"
+                    f"If that is your own private address for this computer, allow it on the computer:\n"
+                    f"  installed with Docker:  ./install.sh --allow-host {name}\n"
+                    f"  run directly:           mg ui --allow-host {name}   (or MG_ALLOW_HOSTS={name})\n"
+                    f"If you don't know that name, don't allow it: another website may be trying to reach the app.")
+        if method not in ("POST", "PUT"):
+            return None
+        other = ("Refused: this request came from another website, not from the app's own pages. (Behind a proxy, the "
+                 "proxy must pass the Host header on unchanged.)")
+        if origins:
+            scheme, _, rest = origins[0].strip().partition("://")
+            default = DEFAULT_PORT.get(scheme.lower())
+            origin = _split_host(rest) if default and len(origins) == 1 else None  # "null", an extension: none
+            # the scheme itself may differ: a proxy that adds HTTPS passes plain HTTP on
+            if not origin or origin[0] != name or (origin[1] or default) != (host[1] or default):
+                return other
+        elif (headers.get("Sec-Fetch-Site") or "").strip().lower() in ("cross-site", "same-site"):
+            return other
+        return None
+
+
 
 
 class Job:
@@ -1080,9 +1174,64 @@ def _copy_tree(src: Path, dst: Path) -> None:
     shutil.copytree(src, dst, copy_function=shutil.copy2)
 
 
-def make_handler(app: App):
+def make_handler(app: App, allow_hosts=()):
+    access = Access(allow_hosts)
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "motiongrammetry"
+        protocol_version = "HTTP/1.1"  # browsers revalidate with an ETag only from 1.1 on (Chromium)
+        _left = 0          # bytes of the request's body not read yet
+        _expects = False   # the client waits for "100 Continue" before it sends the body (curl)
+        _closing = False   # this response has its Connection header
+
+        # ---- one request per connection, checked before anything else ----
+        def parse_request(self):
+            if not super().parse_request():
+                return False
+            n = (self.headers.get("Content-Length") or "").strip()
+            self._left = int(n) if re.fullmatch("[0-9]{1,18}", n) else 0
+            why = access.check(self.command, self.headers)
+            if why is None:
+                return True
+            if self.path.startswith("/api/"):
+                self._json({"error": why}, HTTPStatus.FORBIDDEN)
+            else:  # a page opened at an address that isn't allowed: plain text, never HTML
+                self._file_bytes((why + "\n").encode(), "text/plain; charset=utf-8", status=HTTPStatus.FORBIDDEN)
+            self._drain()
+            return False
+
+        def handle_expect_100(self):
+            self._expects = True  # answered when the body is wanted (_take), so a refusal comes first
+            return True
+
+        def send_header(self, keyword, value):
+            self._closing = self._closing or keyword.lower() == "connection"
+            super().send_header(keyword, value)
+
+        def end_headers(self):
+            if not self._closing:
+                self.send_header("Connection", "close")
+            super().end_headers()
+
+        def _take(self, n: int) -> bytes:
+            """Up to n bytes of the request's body."""
+            if self._expects:
+                self._expects = False
+                self.wfile.write(b"HTTP/1.1 100 Continue\r\n\r\n")
+            data = self.rfile.read(min(n, self._left))
+            self._left -= len(data)
+            return data
+
+        def _drain(self):
+            """After the answer: read and drop what is left of a small body. Closing with unread data resets
+            the connection, and the client may then lose the answer. A big upload is not waited for."""
+            if not self._left or self._expects or self._left > 1 << 20:
+                return
+            try:
+                self.connection.settimeout(2)
+                self._take(self._left)
+            except OSError:
+                pass
 
         def log_message(self, fmt, *args):  # quiet: the UI polls every second
             log.debug(fmt, *args)
@@ -1118,9 +1267,11 @@ def make_handler(app: App):
             self.end_headers()
             self.wfile.write(data)
 
-        def _file_bytes(self, data: bytes, ctype: str, name: str | None = None):
-            self.send_response(HTTPStatus.OK)
+        def _file_bytes(self, data: bytes, ctype: str, name: str | None = None, status=HTTPStatus.OK):
+            self.send_response(status)
             self.send_header("Content-Type", ctype)
+            if status != HTTPStatus.OK:
+                self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Length", str(len(data)))
             if name:
                 self.send_header("Content-Disposition", f'attachment; filename="{name}"')
@@ -1150,11 +1301,10 @@ def make_handler(app: App):
             n = int(self.headers.get("Content-Length") or 0)
             if n > 1 << 30:
                 raise ValueError("upload too large")
-            return self.rfile.read(n)
+            return self._take(n)
 
         def _body(self) -> dict:
-            n = int(self.headers.get("Content-Length") or 0)
-            return json.loads(self.rfile.read(n) or b"{}")
+            return json.loads(self._take(self._left) or b"{}")
 
         def _route(self):
             url = urlparse(self.path)
@@ -1169,11 +1319,10 @@ def make_handler(app: App):
             except FileNotFoundError as e:
                 self._json({"error": f"not available yet: {e}"}, HTTPStatus.NOT_FOUND)
             except FileExistsError as e:
-                self.close_connection = True  # the refused upload's body is still on its way
                 self._json({"error": str(e)}, HTTPStatus.CONFLICT)
             except (ValueError, RuntimeError) as e:
                 self._json({"error": str(e)}, HTTPStatus.BAD_REQUEST)
-            except BrokenPipeError:
+            except ConnectionError:  # the client went away
                 pass
             except Exception as e:  # pragma: no cover - surfaced to the UI
                 log.exception("request failed")
@@ -1185,9 +1334,11 @@ def make_handler(app: App):
 
         def do_POST(self):
             self._guard(self._post)
+            self._drain()
 
         def do_PUT(self):
             self._guard(self._put)
+            self._drain()
 
         def _get(self):
             parts, q = self._route()
@@ -1379,7 +1530,7 @@ def make_handler(app: App):
                 remaining = int(self.headers.get("Content-Length") or 0)
                 with open(tmp, "wb") as f:
                     while remaining:
-                        chunk = self.rfile.read(min(remaining, 1 << 20))
+                        chunk = self._take(min(remaining, 1 << 20))
                         if not chunk:
                             break
                         f.write(chunk)
@@ -1398,9 +1549,11 @@ def make_handler(app: App):
     return Handler
 
 
-def serve(root: Path, host: str = "127.0.0.1", port: int = 8765) -> None:
+def serve(root: Path, host: str = "127.0.0.1", port: int = 8765, allow_hosts=()) -> None:
+    """``allow_hosts``: names the app may be opened at besides this computer's own (and ``host``)."""
     app = App(root)
-    httpd = ThreadingHTTPServer((host, port), make_handler(app))
+    names = [h for h in (host, *allow_hosts) if h and ":" not in h]  # an IPv6 --host is an address: always allowed
+    httpd = ThreadingHTTPServer((host, port), make_handler(app, names))
     httpd.daemon_threads = True
     print(f"motiongrammetry UI on http://{host}:{port}  (workspaces in {app.root})", flush=True)
     try:
