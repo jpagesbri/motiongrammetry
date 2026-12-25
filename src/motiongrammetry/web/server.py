@@ -1722,8 +1722,8 @@ def make_handler(app: App, allow_hosts=()):
 def serve(root: Path, host: str = "127.0.0.1", port: int = 8765, allow_hosts=()) -> None:
     """``allow_hosts``: names the app may be opened at besides this computer's own (and ``host``)."""
     app = App(root)
-    names = [h for h in (host, *allow_hosts) if h and ":" not in h]  # an IPv6 --host is an address: always allowed
-    httpd = ThreadingHTTPServer((host, port), make_handler(app, names))
+    own = [host] if host and ":" not in host else []  # an IPv6 --host is an address: always allowed
+    httpd = ThreadingHTTPServer((host, port), make_handler(app, [*own, *allow_hosts]))
     httpd.daemon_threads = True
     print(f"motiongrammetry UI on http://{host}:{port}  (workspaces in {app.root})", flush=True)
     try:
