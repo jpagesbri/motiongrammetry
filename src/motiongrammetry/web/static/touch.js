@@ -49,6 +49,8 @@ export function touch(el, { when = () => true, one, two, tap, end }) {
   let mine = false;
   el.addEventListener('touchstart', () => { mine = at.size > 0; }, { passive: true });
   el.addEventListener('touchend', (e) => { if (mine && e.cancelable) e.preventDefault(); });
+  // nor a glide after a quick swipe: the browser takes the next tap, anywhere, as the one that stops it
+  el.addEventListener('touchmove', (e) => { if (mine && e.cancelable) e.preventDefault(); }, { passive: false });
 }
 
 const SEEN = 'mg.touch.hints';  // browser storage: the views whose hint was shown

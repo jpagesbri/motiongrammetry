@@ -655,3 +655,16 @@ def test_what_is_not_a_pull_does_not_reload(page, app):
     page.goto("/about")  # at its top
     expect(page.locator(".mp-bar")).to_be_visible()
     assert reloads(page, lambda: f.gesture(down((text[0], text[1] - 100)))), "a page at its top"
+
+
+def test_a_tap_right_after_a_quick_swipe_counts(page, app):
+    f = in_photos(page)
+    x, y = middle(page, "#fvCanvas")
+    f.gesture(((x + 80, y), (x - 80, y)), steps=8)
+    page.locator("#mpMenu").tap()
+    expect(page.locator(".mp-sheet")).to_be_visible()
+    page.locator(".mp-sheet [data-close]").tap()
+    page.locator("[data-tab='3d']").tap()
+    f.gesture(((x + 80, y), (x - 80, y)), steps=8)
+    page.locator("[data-tab=progress]").tap()
+    expect(page.locator("[data-tab=progress][aria-current]")).to_be_visible()
