@@ -460,6 +460,35 @@ def test_only_the_model_the_photo_and_the_map_zoom_never_the_page(page, app):
         tried(".page h1, .mp-note h2")
 
 
+def test_what_scrolls_still_scrolls_and_a_slider_still_slides(page, app, size):
+    f = Fingers(page)
+    page.set_viewport_size({"width": size[0], "height": 300})  # a list longer than the screen
+    page.goto("/")
+    x, y = middle(page, "#mpCards .pic")  # from a picture too: it clips its corners, and is no scroller
+    f.gesture(((x, y), (x, y - 80)))
+    page.wait_for_function("() => document.querySelector('#mpHome .mp-scroll').scrollTop > 20")
+    page.set_viewport_size({"width": size[0], "height": size[1]})
+    page.goto("/help")
+    expect(page.locator(".mp-bar")).to_be_visible()
+    f.gesture(((180, 600), (180, 200)))
+    page.wait_for_function("() => document.querySelector('.page').scrollTop > 200")
+    in_photos(page)
+    page.locator("#strip").evaluate("(s) => { s.style.paddingRight = '300px'; }")  # as with more photos
+    x, y = middle(page, "#strip .thumb:nth-child(5) img")
+    f.gesture(((x, y), (x - 160, y)))
+    page.wait_for_function("() => document.querySelector('#strip').scrollLeft > 40")
+    page.wait_for_timeout(500)  # come to rest: a tap before only stops it
+    in_3d(page)
+    page.locator("#mpGrab").tap()
+    page.locator("#viewOptsTog").tap()
+    page.locator("#mpLayers button", has_text="Points").tap()
+    page.locator("#ptSize").scroll_into_view_if_needed()
+    b = page.locator("#ptSize").bounding_box()
+    was, y = page.locator("#ptSize").input_value(), b["y"] + b["height"] / 2
+    f.gesture(((b["x"] + b["width"] * 0.3, y), (b["x"] + b["width"] * 0.8, y)))
+    assert float(page.locator("#ptSize").input_value()) > float(was)
+
+
 GUARDS = {"css": ("html, body { touch-action: pan-x pan-y; }", ""),
           "touches": ("for (const type of ['touchstart', 'gesturestart'])", "for (const type of [])"),
           "limit": ("', maximum-scale=1, user-scalable=no'", "''")}
