@@ -28,8 +28,11 @@ Preview data is served in the raw SfM frame together with one 4x4 "scene" transf
   GET  /api/workspaces/<ws>/frame-stats     per keyframe: sharpness, mask coverage, has a camera
   POST /api/workspaces/<ws>/orientation     {"transform": 4x4 | null} -> set / reset the orientation
   POST /api/workspaces/<ws>/duplicate       {"name", "reconstruction": bool} -> copy to try other settings
-  GET  /api/workspaces/<ws>/size            bytes on disk, and the video if it lives outside the scan
+                                            (an uploaded video becomes the copy's own: a hard link)
+  GET  /api/workspaces/<ws>/size            bytes on disk, what deleting frees, the video if it lives outside the
+                                            scan, and the scans that keep this one's video (video_kept_for)
   POST /api/workspaces/<ws>/delete          {"confirm": <name>} -> the scan's folder and everything in it
+                                            (scans that use its video get their own first)
   GET  /edit                                sculpt / paint editor (static/edit.html)
   POST /api/workspaces/<ws>/edit/mesh       sculpted mesh -> mesh/custom/ (see App.save_mesh)
   POST /api/workspaces/<ws>/edit/texture?i=N&from=pipeline|custom  painted texture -> mesh/custom/
@@ -108,6 +111,7 @@ NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 STAGE_DIRS = {"frames": ["frames"], "mask": ["masks"], "sfm": ["colmap", "dense"], "mvs": ["mvs"], "vggt": ["vggt"]}
 LAYOUT_PREVIOUS = ".layout-previous"  # in mesh/custom/: the texture layout the last rebuild replaced
 UPLOAD_RESERVE = 1 << 30  # disk space an upload must leave free, for processing the video (1 GiB)
+UI_FILES = {"meta.json", "last_run.log", "preview.jpg", "cache", "exports", "layout-preview"}  # .ui/'s own names
 
 # Progress patterns found in stage output (mg logging, COLMAP glog, OpenMVS).
 PROGRESS = [
@@ -524,7 +528,77 @@ class App:
         used = ws.load_manifest().get("clean", {}).get("input")
         return (ws.mesh_producer(used) or "custom") if used and (ws.mesh / "mesh_clean.ply").exists() else None
 
-    # ---- uploads --------------------------------------------------------------------------
+    # ---- videos ---------------------------------------------------------------------------
+    # An uploaded video lives in its scan's .ui/ and is never modified in place, only replaced or removed,
+    # so a duplicate gets a hard link to it: a video of its own that takes no space, and stays when the
+    # other scan goes. A video given by path outside any scan is only referred to.
+    @staticmethod
+    def _video_in(stored: str | None, ws: Workspace) -> Path | None:
+        """The file inside ``ws`` that a stored video path means, if it does. Also when it was stored through
+        another mount of the same folder (/data/workspaces/<scan>/.ui/<file> in Docker, the host's path in a
+        direct run): a path that doesn't exist here is matched by its end."""
+        if not stored or not os.path.isabs(stored):
+            return None
+        if os.path.exists(stored):
+            p = Path(stored).resolve()
+            up = next((a for a in p.parents if os.path.samefile(a, ws.root)), None)
+            return ws.root / p.relative_to(up) if up else None
+        tail = Path(stored).parts[-3:]
+        p = ws.root / ".ui" / tail[-1]
+        return p if tail[:2] == (ws.root.name, ".ui") and p.is_file() else None
+
+    def _scans(self) -> list[Workspace]:
+        return [Workspace(d) for d in sorted(self.root.iterdir()) if (d / ".ui" / "meta.json").is_file()]
+
+    def _users_of_video(self, ws: Workspace, files: list[Path] | None = None) -> list[tuple[Workspace, Path]]:
+        """Other scans whose stored video is a file inside this one (``files``: one of these), with that file:
+        duplicates made before they got a video of their own."""
+        want = None if files is None else {f.resolve() for f in files}
+        out = []
+        for other in self._scans():
+            if other.root == ws.root:
+                continue
+            try:
+                stored = json.loads((other.root / ".ui" / "meta.json").read_text()).get("video")
+            except (OSError, ValueError, AttributeError) as e:
+                raise RuntimeError(f"can't tell whether scan {other.root.name!r} uses this scan's video "
+                                   f"(its .ui/meta.json can't be read: {e})") from e
+            p = self._video_in(stored, ws)
+            if p and p.is_file() and (want is None or p.resolve() in want):
+                out.append((other, p))
+        return out
+
+    def _give_video(self, ws: Workspace, src: Path) -> str:
+        """An entry of its own for the video ``src`` in the scan's .ui/, under a free name; what to store."""
+        ui = ws.root / ".ui"
+        ui.mkdir(exist_ok=True)
+        names = [src.name, *(f"{src.stem}-{i}{src.suffix}" for i in range(2, 1000))]
+        dst = ui / next(n for n in names if n not in UI_FILES and not os.path.lexists(ui / n))
+        _link_or_copy(src.resolve(), dst)
+        return str(dst.relative_to(ws.root))
+
+    def _keep_video_for_others(self, ws: Workspace, files: list[Path] | None = None) -> list[str]:
+        """Before files of this scan go: every other scan that uses one of them as its video gets its own.
+        Raises, with nothing removed, when one can't."""
+        users = self._users_of_video(ws, files)
+        for other, _ in users:
+            job = self.jobs.get(other.root.name)
+            if job and job.status == "running":
+                raise RuntimeError(f"a run is using scan {other.root.name!r}, which reads this scan's video: stop it first")
+        for other, src in users:
+            try:
+                rel = self._give_video(other, src)
+                try:
+                    self.set_meta(other, video=rel)
+                except BaseException:
+                    (other.root / rel).unlink(missing_ok=True)
+                    raise
+            except OSError as e:
+                raise RuntimeError(f"scan {other.root.name!r} uses this scan's video and could not be given its own "
+                                   f"({e}): nothing was removed") from e
+            log.info("scan %s now has its own %s (it used %s's)", other.root.name, rel, ws.root.name)
+        return [other.root.name for other, _ in users]
+
     def upload_check(self, size: int, ws: Workspace | None = None) -> dict:
         """Whether an uploaded video of ``size`` bytes would be taken: it has to fit with UPLOAD_RESERVE to
         spare. A replaced video doesn't count as free: it stays until the new one is complete."""
@@ -571,6 +645,7 @@ class App:
                 prev = (ws.root / old).resolve() if old else None
                 if prev and prev.parent != (ws.root / ".ui").resolve():
                     prev = None  # a video elsewhere: never touched
+                self._keep_video_for_others(ws, [p for p in (prev, dst) if p])
                 tmp.replace(dst)
                 self.set_meta(ws, video=str(dst.relative_to(ws.root)))
                 if prev and prev != dst.resolve():
@@ -609,7 +684,11 @@ class App:
                     manifest[stage] = src_manifest[stage]
             manifest["diagnostics"] = {s: d for s, d in src_manifest.get("diagnostics", {}).items() if s in done}
             dst._write_manifest(manifest)
-            self.set_meta(dst, video=self.meta(ws).get("video"), duplicated_from=ws.root.name)
+            with self.video_lock:
+                video = self.meta(ws).get("video")
+                # a video inside a scan (this one, or the one this was duplicated from) can go with it
+                inside = next((p for s in [ws, *self._scans()] if (p := self._video_in(video, s)) and p.is_file()), None)
+                self.set_meta(dst, video=self._give_video(dst, inside) if inside else video, duplicated_from=ws.root.name)
         except BaseException:
             shutil.rmtree(dst.root, ignore_errors=True)  # no half-copied workspace in the list
             raise
@@ -618,8 +697,12 @@ class App:
     def size(self, ws: Workspace) -> dict:
         """What a scan holds and what deleting it frees. Copies made by Duplicate scan or a
         copy-on-write backup share data with it (btrfs, XFS): that data stays on disk. btrfs says
-        exactly how much is the scan's alone; elsewhere the blocks used (hard links excluded) are the
-        estimate."""
+        exactly how much is the scan's alone; elsewhere the blocks used are the estimate. A video that
+        another scan also has (a hard link), or will be given on deletion, stays on disk too: btrfs
+        counts a hard-linked file as the scan's alone, so those are taken off here."""
+        users = self._users_of_video(ws)
+        kept = {(st.st_dev, st.st_ino) for st in (os.stat(p) for _, p in users)}
+        kept_files, kept_blocks = [], 0
         total = files = blocks = 0
         for d, _, names in os.walk(ws.root):
             for n in names:
@@ -629,34 +712,41 @@ class App:
                     continue
                 total += st.st_size
                 files += 1
-                if st.st_nlink == 1:
-                    blocks += st.st_blocks * 512
-        frees, exact = blocks, False
+                blocks += st.st_blocks * 512
+                if st.st_nlink > 1 or (st.st_dev, st.st_ino) in kept:
+                    kept_files.append(os.path.join(d, n))
+                    kept_blocks += st.st_blocks * 512
+        frees, exact = blocks - kept_blocks, False
         if shutil.which("btrfs"):
             try:
-                r = subprocess.run(["btrfs", "filesystem", "du", "-s", "--raw", str(ws.root)],
+                r = subprocess.run(["btrfs", "filesystem", "du", "-s", "--raw", str(ws.root), *kept_files],
                                    capture_output=True, text=True, timeout=60)
-                cols = r.stdout.strip().splitlines()[-1].split() if r.returncode == 0 and r.stdout.strip() else []
-                if len(cols) >= 4 and cols[1].isdigit():
-                    frees, exact = int(cols[1]), True  # Total, Exclusive, Set shared, path
+                rows = [x.split(maxsplit=3) for x in r.stdout.strip().splitlines()[1:]] if r.returncode == 0 else []
+                if len(rows) == 1 + len(kept_files) and all(len(c) == 4 and c[1].isdigit() for c in rows):
+                    alone = [int(c[1]) for c in rows]  # Total, Exclusive, Set shared, path
+                    frees, exact = max(0, alone[0] - sum(alone[1:])), True
             except (OSError, subprocess.TimeoutExpired):
                 pass
         video = self.meta(ws).get("video")
         outside = video if video and not (ws.root / video).resolve().is_relative_to(ws.root.resolve()) else None
         return {"path": str(ws.root), "bytes": total, "files": files, "frees": frees, "frees_exact": exact,
-                "shared": max(0, blocks - frees) if exact else 0, "video_outside": outside}
+                "shared": max(0, blocks - frees), "video_outside": outside,
+                "video_kept_for": [other.root.name for other, _ in users]}
 
     def delete(self, ws: Workspace, confirm: str) -> dict:
         """Remove a scan's folder and everything in it (keyframes, masks, reconstruction, meshes,
-        edits, exports, an uploaded video). A video it was made from elsewhere on disk is left alone."""
+        edits, exports, an uploaded video). A video it was made from elsewhere on disk is left alone,
+        and a scan that uses this one's uploaded video gets its own first."""
         name = ws.root.name
         if confirm != name:
             raise ValueError("to delete a scan, confirm with its exact name")
         job = self.jobs.get(name)
         if job and job.status == "running":
             raise RuntimeError("a run is using this scan: stop it first")
-        info = self.size(ws)
-        shutil.rmtree(ws.root)
+        with self.video_lock:
+            info = self.size(ws)
+            self._keep_video_for_others(ws)
+            shutil.rmtree(ws.root)
         self.jobs.pop(name, None)
         log.info("deleted scan %s (%d files, %.1f MB)", name, info["files"], info["bytes"] / 1e6)
         return {"deleted": name, **info}
@@ -1253,6 +1343,23 @@ def _copy_tree(src: Path, dst: Path) -> None:
             return
         shutil.rmtree(dst, ignore_errors=True)
     shutil.copytree(src, dst, copy_function=shutil.copy2)
+
+
+def _link_or_copy(src: Path, dst: Path) -> None:
+    """A second entry for a file that is never modified in place: a hard link, or where that is not
+    possible (another disk, exFAT) a copy, copy-on-write if the filesystem has it."""
+    try:
+        os.link(src, dst)
+        return
+    except OSError:
+        pass
+    try:
+        if not (sys.platform.startswith("linux") and shutil.which("cp") and subprocess.run(
+                ["cp", "-p", "--reflink=auto", str(src), str(dst)], capture_output=True).returncode == 0):
+            shutil.copy2(src, dst)
+    except BaseException:
+        dst.unlink(missing_ok=True)
+        raise
 
 
 def make_handler(app: App, allow_hosts=()):

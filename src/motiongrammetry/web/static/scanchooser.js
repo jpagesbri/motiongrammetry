@@ -340,7 +340,8 @@ function openDelete(w) {
     const info = $('#scDelInfo'); if (!info) return;
     info.innerHTML = `<b>${esc(z.path)}</b><br>${z.files.toLocaleString()} file${z.files === 1 ? '' : 's'}, ${sz(z.bytes)}`
       + ` · frees ${z.frees_exact ? '' : 'about '}<b>${sz(z.frees)}</b> of disk space`
-      + (z.frees_exact && z.shared > 1e6 ? `<br>${sz(z.shared)} of its data is shared with copies of it (Duplicate or a backup); that stays on disk while they exist.` : '')
+      + (z.shared > 1e6 ? `<br>${sz(z.shared)} of its data is shared with copies of it (Duplicate or a backup); that stays on disk while they exist.` : '')
+      + (z.video_kept_for?.length ? `<br>Its video is kept for ${z.video_kept_for.map((n) => `<b>${esc(n)}</b>`).join(', ')}, which use${z.video_kept_for.length === 1 ? 's' : ''} it too.` : '')
       + (z.video_outside ? `<br>The video it was made from stays where it is: ${esc(z.video_outside)}` : '')
       + (w.job === 'running' ? '<br>A run is using it: stop the run first.' : '');
   }).catch(() => { const info = $('#scDelInfo'); if (info) info.textContent = ''; });

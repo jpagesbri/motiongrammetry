@@ -387,7 +387,7 @@ def test_duplicate_workspace(server):
     assert status == 201 and state["done"]["frames"] and state["done"]["mask"] and not state["done"]["sfm"]
     dst = Workspace(app.root / "try-vggt")
     assert sorted(p.name for p in dst.frames.iterdir()) == ["f0.jpg", "f1.jpg", "f2.jpg"]
-    assert state["meta"]["video"] == str(src.root / ".ui" / "clip.mp4")  # still points at the original
+    assert state["meta"]["video"] == str(dst.root / ".ui" / "clip.mp4")  # its own (see the video tests below)
     assert set(dst.load_manifest()) == {"frames", "mask", "diagnostics"}
     assert dst.stale_stages() == []
 
@@ -1510,6 +1510,142 @@ def _until(condition, seconds=10):
     while not condition():
         assert time.monotonic() < end, "timed out"
         time.sleep(0.01)
+
+
+# ---------------------------------------------------------------- a duplicate's video
+def _with_video(app, name="orig", data=b"video" * 100):
+    ws = _sfm_workspace(app.root, name)
+    (ws.root / ".ui").mkdir(exist_ok=True)
+    (ws.root / ".ui" / "clip.mp4").write_bytes(data)
+    app.set_meta(ws, video=".ui/clip.mp4")
+    return ws
+
+
+def _old_duplicate(app, ws, name, stored=None):
+    """As Duplicate made them before: the original's video by its absolute path."""
+    dup = _sfm_workspace(app.root, name)
+    app.set_meta(dup, video=stored or str(ws.root / ".ui" / "clip.mp4"), duplicated_from=ws.root.name)
+    return dup
+
+
+def _stored(ws):
+    return json.loads((ws.root / ".ui" / "meta.json").read_text()).get("video")
+
+
+@pytest.mark.parametrize("links", [True, False])  # False: a filesystem without hard links (exFAT), a copy
+def test_a_duplicate_keeps_its_video_when_the_original_goes(server, monkeypatch, links):
+    base, app = server
+    src = _with_video(app)
+    if not links:
+        monkeypatch.setattr(web_server.os, "link", lambda *a, **k: (_ for _ in ()).throw(OSError(errno.EPERM, "no links")))
+    assert call(base + "/api/workspaces/orig/duplicate", "POST", {"name": "dup"})[0] == 201
+    dup = Workspace(app.root / "dup")
+    assert _stored(dup) == ".ui/clip.mp4"
+    assert (dup.root / ".ui" / "clip.mp4").samefile(src.root / ".ui" / "clip.mp4") == links
+    assert dup.stale_stages() == []
+    assert _put_video(base, "orig", "clip.mp4", b"other", replace=True)[0] == 200  # the same name
+    assert (dup.root / ".ui" / "clip.mp4").read_bytes() == b"video" * 100
+    assert call(base + "/api/workspaces/orig/delete", "POST", {"confirm": "orig"})[0] == 200
+    assert (dup.root / ".ui" / "clip.mp4").read_bytes() == b"video" * 100
+
+
+def test_a_duplicate_without_a_video_inside_a_scan_is_made_as_before(server, tmp_path):
+    base, app = server
+    src = _with_video(app)
+    outside = tmp_path / "mine.mp4"
+    outside.write_bytes(b"mine")
+    app.set_meta(src, video=str(outside))
+    call(base + "/api/workspaces/orig/duplicate", "POST", {"name": "by-path"})
+    assert _stored(Workspace(app.root / "by-path")) == str(outside)
+    app.set_meta(src, video=".ui/gone.mp4")
+    assert call(base + "/api/workspaces/orig/duplicate", "POST", {"name": "missing"})[0] == 201
+    app.set_meta(src, video=None)
+    assert call(base + "/api/workspaces/orig/duplicate", "POST", {"name": "none"})[0] == 201
+
+
+def test_a_duplicate_of_an_old_duplicate_gets_its_own_video(server):
+    base, app = server
+    old = _old_duplicate(app, _with_video(app), "old")
+    call(base + "/api/workspaces/old/duplicate", "POST", {"name": "new"})
+    assert _stored(Workspace(app.root / "new")) == ".ui/clip.mp4" and Path(_stored(old)).is_absolute()
+
+
+@pytest.mark.parametrize("how", ["delete", "replace", "replace-same-name"])
+@pytest.mark.parametrize("stored", [None, "/data/workspaces/orig/.ui/clip.mp4"])  # as here, or as Docker stores it
+def test_an_old_duplicate_gets_the_video_before_it_goes(server, how, stored):
+    base, app = server
+    src = _with_video(app)
+    dup, other = _old_duplicate(app, src, "dup", stored), _old_duplicate(app, src, "other", "/data/workspaces/else/.ui/clip.mp4")
+    (dup.root / ".ui" / "clip.mp4").write_bytes(b"something else of that name")
+    before = dup.stale_stages()
+    if how == "delete":
+        assert call(base + "/api/workspaces/orig/delete", "POST", {"confirm": "orig"})[0] == 200
+    else:
+        assert _put_video(base, "orig", "clip.mp4" if "same" in how else "new.mp4", b"new", replace=True)[0] == 200
+    assert _stored(dup) == ".ui/clip-2.mp4" and (dup.root / ".ui" / "clip-2.mp4").read_bytes() == b"video" * 100
+    assert (dup.root / ".ui" / "clip.mp4").read_bytes() == b"something else of that name"
+    assert dup.stale_stages() == before
+    assert _stored(other) == "/data/workspaces/else/.ui/clip.mp4"  # another scan's: not this one's to change
+
+
+@pytest.mark.parametrize("problem", ["copy", "meta", "running", "unreadable"])
+def test_nothing_is_removed_when_an_old_duplicate_cannot_get_its_video(server, monkeypatch, problem):
+    base, app = server
+    src = _with_video(app)
+    dup = _old_duplicate(app, src, "dup")
+    kept, stored = (src.root / ".ui" / "clip.mp4").read_bytes(), _stored(dup)
+    if problem == "copy":
+        def full(a, b):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        monkeypatch.setattr(web_server, "_link_or_copy", full)
+    elif problem == "meta":
+        real = App.set_meta
+        monkeypatch.setattr(App, "set_meta", lambda self, ws, **kw: real(self, ws, **kw) if ws.root != dup.root
+                            else (_ for _ in ()).throw(OSError(errno.ENOSPC, "No space left on device")))
+    elif problem == "unreadable":
+        (dup.root / ".ui" / "meta.json").write_text("{")
+    else:
+        class Running:
+            status = "running"
+        app.jobs["dup"] = Running()
+    status, body = call(base + "/api/workspaces/orig/delete", "POST", {"confirm": "orig"})
+    assert status == 400 and "'dup'" in body["error"]
+    status, body = _put_video(base, "orig", "new.mp4", b"new", replace=True)
+    assert status == 400 and "'dup'" in body["error"]
+    assert (src.root / ".ui" / "clip.mp4").read_bytes() == kept and _stored(src) == ".ui/clip.mp4"
+    assert sorted(os.listdir(src.root / ".ui")) == ["clip.mp4", "meta.json"]
+    assert os.listdir(dup.root / ".ui") == ["meta.json"]
+    if problem != "unreadable":
+        assert _stored(dup) == stored
+
+
+@pytest.mark.parametrize("btrfs", [True, False])
+def test_size_counts_a_video_another_scan_keeps_as_not_freed(server, monkeypatch, btrfs):
+    base, app = server
+    src = _with_video(app, data=os.urandom(3_000_000))
+    if btrfs:  # as btrfs answers: it counts hard-linked data as the scan's alone
+        monkeypatch.setattr(web_server.shutil, "which", lambda n: "/usr/bin/" + n)
+
+        def du(cmd, **kw):
+            rows = [sum(p.stat().st_size for p in ([Path(a)] if Path(a).is_file() else Path(a).rglob("*")) if p.is_file()) for a in cmd[5:]]
+            out = "     Total   Exclusive  Set shared  Filename\n" + "".join(f"{n} {n} 0 {a}\n" for n, a in zip(rows, cmd[5:]))
+            return web_server.subprocess.CompletedProcess(cmd, 0, out, "")
+        monkeypatch.setattr(web_server.subprocess, "run", du)
+    else:
+        monkeypatch.setattr(web_server.shutil, "which", lambda n: None)
+    size = lambda name: call(f"{base}/api/workspaces/{name}/size")[1]  # noqa: E731
+    z = size("orig")
+    assert z["frees"] >= 3_000_000 and z["video_kept_for"] == [] and z["frees_exact"] == btrfs
+    dup = _old_duplicate(app, src, "dup")
+    z = size("orig")  # deleting it gives the video to the duplicate first
+    assert z["frees"] < 1_000_000 and z["video_kept_for"] == ["dup"] and z["bytes"] >= 3_000_000 and z["shared"] >= 3_000_000
+    assert size("dup")["video_outside"] == str(src.root / ".ui" / "clip.mp4")
+    app._keep_video_for_others(src)  # now a hard link
+    for name in ("orig", "dup"):
+        z = size(name)
+        assert z["frees"] < 1_000_000 and z["video_kept_for"] == [] and z["video_outside"] is None
+    shutil.rmtree(src.root)
+    assert size(dup.root.name)["frees"] >= 3_000_000  # the last one: now it frees it
 
 
 # ---------------------------------------------------------------- models are not sent again unchanged
