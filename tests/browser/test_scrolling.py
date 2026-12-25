@@ -14,15 +14,9 @@ VIEWS = {  # each page, and the views of Scan and Edit
     "scan-run": "/?tab=run#box", "scan-preview": "/?tab=preview#box", "edit-sculpt": "/edit#box",
     "edit-paint": "/edit?mode=paint#box", "help": "/help", "about": "/about",
 }
-# Down to a small laptop window. (Below about 660 px wide the top bar itself is wider than the window:
-# the app is not made for phones.)
-SIZES = [(1440, 900), (1280, 720), (1024, 640), (800, 480)]
-# Known bug, found by these tests: under 1100 px wide the Scan page stacks its parts (index.html's
-# @media (max-width: 1100px): .app gets height: auto), so the document scrolls and the top bar goes
-# up with it. strict: once fixed, these pass and the mark has to go.
-NARROW_SCAN = pytest.mark.xfail(strict=True, reason="Scan page under 1100 px wide: the stacked layout scrolls the document")
-CASES = [pytest.param(view, w, h, id=f"{view}-{w}x{h}", marks=[NARROW_SCAN] if view.startswith("scan") and w <= 1100 else [])
-         for view in VIEWS for w, h in SIZES]
+# Down to a small laptop window; narrower ones have the phone layout (test_phone.py).
+SIZES = [(1440, 900), (1280, 720), (1024, 640), (800, 480), (701, 480)]
+CASES = [pytest.param(view, w, h, id=f"{view}-{w}x{h}") for view in VIEWS for w, h in SIZES]
 
 # Every element the browser scrolls (overflow auto, scroll or overlay), with what matters here: its
 # overscroll behaviour, and the room the browser's own scrollbar takes (0 when it is hidden). Text
