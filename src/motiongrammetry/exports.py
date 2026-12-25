@@ -181,8 +181,7 @@ def export(ws: Workspace, body: dict) -> dict:
     .ui/exports/ (files already built from the same inputs and settings are reused): one file, or a
     zip of them all. A lone {"format"} is one content (older API)."""
     plan = _plan(ws, body)
-    out_dir = _out_dir(ws)
-    out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir = ws.folder(".ui", "exports")
     files = []
     for item in plan["items"]:
         state, rec = _cached(ws, item)

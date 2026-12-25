@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import InitVar, dataclass
 from pathlib import Path
 
 STAGES = ["frames", "mask", "sfm", "mvs", "vggt", "clean", "texture"]
@@ -32,10 +32,22 @@ RAW_MESH = {"mvs": "mvs/scene_mesh.ply", "vggt": "vggt/tsdf_mesh.ply"}
 @dataclass(frozen=True)
 class Workspace:
     root: Path
+    create: InitVar[bool] = True  # False: a scan that has to be there, and stays gone if it was deleted
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, create: bool) -> None:
         object.__setattr__(self, "root", Path(self.root).resolve())
-        self.root.mkdir(parents=True, exist_ok=True)
+        if create:
+            self.root.mkdir(parents=True, exist_ok=True)
+        elif not self.root.is_dir():
+            raise FileNotFoundError(f"scan {self.root.name!r}")
+
+    def folder(self, *parts: str) -> Path:
+        """A folder inside the workspace, made if needed; never the workspace itself, which may be deleted meanwhile."""
+        p = self.root
+        for part in parts:
+            p = p / part
+            p.mkdir(exist_ok=True)
+        return p
 
     @property
     def frames(self) -> Path:

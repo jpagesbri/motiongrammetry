@@ -241,7 +241,7 @@ mg ui --allow-host my-pc.example.ts.net   # also opened as that name (repeatable
     the next is refused and changes nothing. To continue, the file must have the same name, size and sample (12
     bits of 16 kB spread over all of it), and the bits that have arrived must be what is stored.
   - **The page** retries after 1, 2, 4 … 30 s, and at once when the phone is online again or the page visible; a
-    request that sends nothing for 30 s is given up and tried again. After 15 minutes of that it stops, with **Try
+    request that sends nothing for 30 s, or a question without an answer for 15 s, is given up and tried again. After 15 minutes of that it stops, with **Try
     again**. What the server refuses (no room, another page went on with it) stops it at once, with the reason.
   - **Pieces are 64 MB:** the computer keeps what arrives of a piece that is cut, so big ones lose nothing, and each
     costs a round trip or two.
@@ -250,6 +250,8 @@ mg ui --allow-host my-pc.example.ts.net   # also opened as that name (repeatable
   - **Abandoned:** at the start and every hour, `Uploads.sweep` removes uploads that got nothing for 7 days, and
     `.part` files of earlier versions as old. Only those files: the scan stays, with `upload_removed` in its
     `meta.json`, which the pages show.
+- **A deleted scan stays deleted:** requests may still be reading it. The server opens a scan with
+  `Workspace(root, create=False)` and makes folders in it with `Workspace.folder`, which never makes the scan itself.
 - **Remove the video** (`App.remove_video`): only an uploaded one (a file in the scan's `.ui/`), once keyframes were made
   from it, and never during a run or with an unfinished upload. `/size` says what it frees: nothing when another scan
   has a hard link to it. Older duplicates that point to it get a link of their own first. `video_removed` in

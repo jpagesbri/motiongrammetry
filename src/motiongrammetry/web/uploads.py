@@ -197,7 +197,7 @@ class Uploads:
         for name in {*self.receiving, *self.seen}:
             if ws is None or name != ws.root.name:
                 root = self.app.root / name
-                other = Workspace(root) if root.is_dir() else None
+                other = Workspace(root, create=False) if root.is_dir() else None
                 up = self.get(other) if other and self.active(other) else None
                 others += up["size"] - self.have(other) if up else 0
         free = shutil.disk_usage(ws.root if ws else self.app.root).free + freed
@@ -436,7 +436,7 @@ class Uploads:
             alone = self._only_this(ws, up)
             self._forget(ws)
             if alone:
-                shutil.rmtree(ws.root / ".ui" / "cache", ignore_errors=True)
+                remove_tree(ws.root / ".ui" / "cache")
                 (ws.root / ".ui" / "meta.json").unlink(missing_ok=True)
                 alone = _rmdirs(ws.root)
             if alone:
@@ -451,9 +451,9 @@ class Uploads:
         for ui in sorted(self.app.root.glob("*/.ui")):
             if ui.is_symlink() or ui.parent.is_symlink():
                 continue
-            ws = Workspace(ui.parent)
             with self.lock:
                 try:
+                    ws = Workspace(ui.parent, create=False)
                     up = self.get(ws)
                     if self.active(ws) or ws.root.name in self.receiving or now - self._last(ws) < KEEP:
                         mine = []
@@ -469,7 +469,7 @@ class Uploads:
                         gone.append(p)
                         log.info("removed %s: an upload that nobody continued", p)
                 except (OSError, ValueError) as e:  # one scan's trouble is not the others'
-                    log.warning("could not look for abandoned uploads in %s: %s", ws.root.name, e)
+                    log.warning("could not look for abandoned uploads in %s: %s", ui.parent.name, e)
         return gone
 
     def keep_swept(self, every: float = 3600) -> None:
@@ -491,6 +491,23 @@ def _hash(data: bytes) -> str:
 def _full() -> Refused:
     return Refused(HTTPStatus.INSUFFICIENT_STORAGE, "the computer's disk filled up during the upload. What has arrived is kept: "
                    "free some space and continue, or discard it.")
+
+
+def remove_tree(root: Path) -> None:
+    """Remove a folder and all it holds, also when a request that was reading the scan puts a picture in it
+    meanwhile. Once it is gone nothing makes it again (Workspace.folder)."""
+    for left in range(20, -1, -1):
+        try:
+            return shutil.rmtree(root)
+        except FileNotFoundError:
+            if not root.exists():
+                return
+            if not left:
+                raise
+        except OSError as e:
+            if e.errno != errno.ENOTEMPTY or not left:
+                raise
+        time.sleep(0.05)
 
 
 def _rmdirs(root: Path) -> bool:
