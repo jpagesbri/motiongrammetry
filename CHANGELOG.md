@@ -13,7 +13,7 @@ the image with that version, and the About page and `mg --version` show it.
 - **The app has a phone layout** (#71). On a narrow screen, or a phone held sideways, the same pages
   adapt; on a computer nothing changes. It opens on your scans, each with a line on how it is going, or
   what it needs from you. **New scan** films with the phone's camera or takes a video, shows how much is
-  sent and how long is left, and offers to try again if the connection drops; then one button starts it.
+  sent and how long is left, and goes on by itself if the connection drops; then one button starts it.
   A scan has three tabs, **Progress**, **3D** and **Photos**; Progress says what is running, asks when a
   step needs an answer, and has every step's options, Assisted or Manual, under **All steps**. ⋮ has
   Export, Film again, Duplicate, Delete, Help and About. The windows slide up from the bottom. Editing
@@ -27,6 +27,13 @@ the image with that version, and the About page and `mg --version` show it.
   view says once what the fingers do. The mouse and the keys work as before.
 - **The app can go on a phone's home screen**: **Add to Home screen** or **Install app** in the browser's
   menu gives it an icon, and from there it opens full screen, without the address bar (Help → *On a phone*).
+- **An upload that is interrupted goes on from where it stopped** (#70), on a phone and on a computer. If the
+  connection drops, the network changes or the phone locks, the page says that it is waiting and goes on by
+  itself. If the page was closed, or the app was restarted, the scan says how much has arrived ("Upload stopped at
+  45%"): choose the same video again to continue, or **Discard** it. Another video is never mixed with it, and the
+  video a new one replaces stays until the new one is complete. What nobody continues for 7 days is removed.
+- **Remove only a scan's video** (#70), in its ⋯ menu (⋮ on a phone), once the keyframes are made: it shows the size,
+  what it really frees and what is lost first. The results stay.
 - **On a phone, pull down to reload the page**, from the top bar or the top of a list, also when the app is
   opened from the home screen.
 - **On a phone, a pinch or a double tap no longer zooms the page**, which pushed its bars off the screen: only
