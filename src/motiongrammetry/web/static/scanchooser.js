@@ -221,13 +221,37 @@ function closeModal() {
 }
 const busy = (on) => { if (on) modal.dataset.busy = '1'; else delete modal.dataset.busy; };
 
-/** A video file into a scan, with progress (0-1). `replace`: the scan already has one, and that is fine. */
+/** Ask the server whether a video file would fit, before anything is created or sent: throws an error
+ *  saying how much is needed and free. (A server that refuses in the middle of an upload closes the
+ *  connection, which the browser reports as a plain network error, without the reason.) */
+export async function checkUpload(file, scan = null) {
+  const r = await api(`/api/upload-check?size=${file.size}${scan ? '&scan=' + enc(scan) : ''}`);
+  if (!r.ok) throw new Error(r.error);
+}
+
+/** A new scan from a video file. One that doesn't fit creates nothing, and if the server still refuses
+ *  the upload, the scan just made for it goes again. */
+export async function uploadNewScan(name, file, progress) {
+  await checkUpload(file);
+  await post('/api/workspaces', { name });
+  try { await uploadVideo(name, file, { progress }); } catch (e) {
+    if (e.refused) await post(`/api/workspaces/${enc(name)}/delete`, { confirm: name }).catch(() => {});
+    throw e;
+  }
+}
+
+/** A video file into a scan, with progress (0-1). `replace`: the scan already has one, and that is fine.
+ *  An error the server answered with (not a lost connection) has `refused`. */
 export function uploadVideo(name, file, { replace = false, progress } = {}) {
   return new Promise((ok, fail) => {
     const xhr = new XMLHttpRequest();
     xhr.open('PUT', `/api/workspaces/${enc(name)}/video?name=${enc(file.name)}${replace ? '&replace=1' : ''}`);
     xhr.upload.onprogress = (e) => { if (e.lengthComputable) progress?.(e.loaded / e.total); };
-    xhr.onload = () => (xhr.status < 300 ? ok() : fail(new Error((() => { try { return JSON.parse(xhr.responseText).error; } catch { return xhr.statusText; } })())));
+    xhr.onload = () => {
+      if (xhr.status < 300) return ok();
+      let why; try { why = JSON.parse(xhr.responseText).error; } catch {}
+      fail(Object.assign(new Error(why || xhr.statusText || 'upload refused'), { refused: true }));
+    };
     xhr.onerror = () => fail(new Error('upload failed'));
     xhr.send(file);
   });
@@ -261,22 +285,19 @@ export function openNew() {
     try {
       busy(true);
       let name = typed;
-      if (typed) {
-        await post('/api/workspaces', { name }).catch((e) => {
-          throw /already exists/.test(e.message)
-            ? new Error(`a scan named "${typed}" already exists: choose another name, or use "Replace the video…" in that scan's ⋯ menu on the Scan page`) : e;
-        });
-      } else {
+      if (!typed) {
         const base = file.name.replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 60) || 'scan';
         const taken = new Set((await api('/api/workspaces')).map((w) => w.name));
         name = base;
         for (let i = 2; taken.has(name); i++) name = `${base}-${i}`;
-        await post('/api/workspaces', { name });
       }
-      const prog = $('#scProg'); prog.hidden = false;
-      await uploadVideo(name, file, { progress: (f) => { prog.value = f; } });
+      const prog = $('#scProg');
+      await uploadNewScan(name, file, (f) => { prog.hidden = false; prog.value = f; }).catch((e) => {
+        throw typed && /already exists/.test(e.message)
+          ? new Error(`a scan named "${typed}" already exists: choose another name, or use "Replace the video…" in that scan's ⋯ menu on the Scan page`) : e;
+      });
       done(name);
-    } catch (e) { err(e); $('#scProg').hidden = true; } finally { $('#scUpload').value = ''; }
+    } catch (e) { err(e); $('#scProg').hidden = true; $('#scUpload').value = ''; }  // done: the window is gone
   });
   function done(name) { busy(false); closeModal(); refresh(); hooks.created(name); }
 }

@@ -10,7 +10,10 @@ Preview data is served in the raw SfM frame together with one 4x4 "scene" transf
 
   GET  /api/workspaces                      list
   POST /api/workspaces                      {"name", "video_path"} -> create
-  PUT  /api/workspaces/<ws>/video?name=f    raw upload body -> video file
+  PUT  /api/workspaces/<ws>/video?name=f    raw upload body -> video file (&replace=1: the scan has one already);
+                                            507 when it would not fit with UPLOAD_RESERVE left for processing
+  GET  /api/upload-check?size=N[&scan=<ws>] would an upload of N bytes be taken: {"ok", "error", "need", "free"};
+                                            the pages ask before they create a scan or send anything
   GET  /api/workspaces/<ws>/state           stages, manifest, frames, layers (and which are outdated)
   POST /api/workspaces/<ws>/run             {"stages": [...], "options": {...}, "pause_on": [codes]}
                                             (pause_on: stop after a stage that ends with one of these
@@ -71,11 +74,13 @@ what is left of a refused request's body can never be read as the next request.
 
 from __future__ import annotations
 
+import errno
 import ipaddress
 import json
 import logging
 import os
 import re
+import secrets
 import shutil
 import signal
 import struct
@@ -102,6 +107,7 @@ NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 # What a duplicate copies per stage. Frames and masks always; the reconstruction on request.
 STAGE_DIRS = {"frames": ["frames"], "mask": ["masks"], "sfm": ["colmap", "dense"], "mvs": ["mvs"], "vggt": ["vggt"]}
 LAYOUT_PREVIOUS = ".layout-previous"  # in mesh/custom/: the texture layout the last rebuild replaced
+UPLOAD_RESERVE = 1 << 30  # disk space an upload must leave free, for processing the video (1 GiB)
 
 # Progress patterns found in stage output (mg logging, COLMAP glog, OpenMVS).
 PROGRESS = [
@@ -110,6 +116,14 @@ PROGRESS = [
     re.compile(r"Processed file \[(\d+)/(\d+)\]"),
     re.compile(r"Matching block \[(\d+)/\d+, (\d+)/\d+\]"),
 ]
+
+
+class Refused(Exception):
+    """A request turned down with a status of its own (the other errors: see Handler._guard)."""
+
+    def __init__(self, status: HTTPStatus, message: str):
+        super().__init__(message)
+        self.status = status
 
 
 # ---- who may talk to the server ---------------------------------------------------------------
@@ -196,6 +210,9 @@ class Access:
         return None
 
 
+def _size(n: float) -> str:
+    """As the pages write sizes: 2.1 GB, 340 MB, 12 kB."""
+    return next((f"{n / d:.{p}f} {u}" for d, p, u in ((1e9, 1, "GB"), (1e6, 0, "MB"), (1e3, 0, "kB")) if n >= d), f"{n} bytes")
 
 
 class Job:
@@ -385,6 +402,7 @@ class App:
         self.root.mkdir(parents=True, exist_ok=True)
         self.jobs: dict[str, Job] = {}
         self.cache_lock = threading.Lock()
+        self.video_lock = threading.RLock()  # while videos change hands: duplicate, replace, delete
 
     # ---- workspaces -------------------------------------------------------------------
     def job(self, ws: Workspace) -> Job | None:
@@ -413,7 +431,9 @@ class App:
         (ws.root / ".ui").mkdir(exist_ok=True)
         p = ws.root / ".ui" / "meta.json"
         meta = (json.loads(p.read_text()) if p.exists() else {}) | kw
-        (ws.root / ".ui" / "meta.json").write_text(json.dumps(meta, indent=2))
+        tmp = p.with_suffix(".tmp")  # atomic: a full disk never leaves half a file
+        tmp.write_text(json.dumps(meta, indent=2))
+        tmp.replace(p)
 
     def list(self) -> list[dict]:
         out = []
@@ -503,6 +523,65 @@ class App:
     def _clean_source(ws: Workspace) -> str | None:
         used = ws.load_manifest().get("clean", {}).get("input")
         return (ws.mesh_producer(used) or "custom") if used and (ws.mesh / "mesh_clean.ply").exists() else None
+
+    # ---- uploads --------------------------------------------------------------------------
+    def upload_check(self, size: int, ws: Workspace | None = None) -> dict:
+        """Whether an uploaded video of ``size`` bytes would be taken: it has to fit with UPLOAD_RESERVE to
+        spare. A replaced video doesn't count as free: it stays until the new one is complete."""
+        free, need = shutil.disk_usage(ws.root if ws else self.root).free, size + UPLOAD_RESERVE
+        error = None
+        if size <= 0:
+            error = "the video file is empty"
+        elif need > free:
+            error = (f"not enough disk space on the computer: {_size(need)} needed ({_size(size)} for the video and "
+                     f"{_size(UPLOAD_RESERVE)} to process it), {_size(free)} free. Nothing was uploaded.")
+        return {"ok": error is None, "error": error, "need": need, "free": free}
+
+    def _may_take_video(self, ws: Workspace, replace: bool) -> str | None:
+        """A scan's video is replaced only when asked (replace: the page asked you), never while a run may
+        be reading it. The one it has now."""
+        old = self.meta(ws).get("video")
+        if old and not replace:
+            raise FileExistsError(f"scan {ws.root.name!r} already has a video ({Path(old).name}): replacing it needs confirming")
+        self._editable(ws)
+        return old
+
+    def upload(self, ws: Workspace, name: str, length: int, read, replace: bool = False) -> None:
+        """Take a video of ``length`` bytes from ``read(n)`` as the scan's. It is written aside first, so
+        whatever goes wrong on the way leaves the old video whole and no partial file."""
+        self._may_take_video(ws, replace)
+        fits = self.upload_check(length, ws)
+        if not fits["ok"]:
+            raise Refused(HTTPStatus.INSUFFICIENT_STORAGE if length > 0 else HTTPStatus.BAD_REQUEST, fits["error"])
+        dst = ws.root / ".ui" / (Path(name).name or "video.mp4")
+        dst.parent.mkdir(exist_ok=True)
+        # a name of its own: a phone that lost the connection may start again while this one still waits
+        tmp = dst.with_name(f"{dst.name}.{secrets.token_hex(4)}.part")
+        try:
+            with open(tmp, "wb") as f:
+                left = length
+                while left:
+                    chunk = read(min(left, 1 << 20))
+                    if not chunk:
+                        raise ValueError("the upload was cut short: the video is unchanged")
+                    f.write(chunk)
+                    left -= len(chunk)
+            with self.video_lock:
+                old = self._may_take_video(ws, replace)  # again: an upload takes minutes
+                prev = (ws.root / old).resolve() if old else None
+                if prev and prev.parent != (ws.root / ".ui").resolve():
+                    prev = None  # a video elsewhere: never touched
+                tmp.replace(dst)
+                self.set_meta(ws, video=str(dst.relative_to(ws.root)))
+                if prev and prev != dst.resolve():
+                    prev.unlink(missing_ok=True)
+        except OSError as e:
+            if e.errno in (errno.ENOSPC, errno.EDQUOT):
+                raise Refused(HTTPStatus.INSUFFICIENT_STORAGE,
+                              "the computer's disk filled up during the upload: the video is unchanged") from e
+            raise
+        finally:
+            tmp.unlink(missing_ok=True)
 
     def duplicate(self, ws: Workspace, name: str, reconstruction: bool = False) -> Workspace:
         """Copy a workspace's finished inputs so other settings or VGGT can be tried without
@@ -1321,6 +1400,8 @@ def make_handler(app: App, allow_hosts=()):
                 self._json({"error": f"not found: {e}"}, HTTPStatus.NOT_FOUND)
             except FileNotFoundError as e:
                 self._json({"error": f"not available yet: {e}"}, HTTPStatus.NOT_FOUND)
+            except Refused as e:
+                self._json({"error": str(e)}, e.status)
             except FileExistsError as e:
                 self._json({"error": str(e)}, HTTPStatus.CONFLICT)
             except (ValueError, RuntimeError) as e:
@@ -1386,6 +1467,9 @@ def make_handler(app: App, allow_hosts=()):
                 return self._json({"subjects": SUBJECTS, "coverage": COVERAGE, "pause_on": list(CAMERA_PATH_CODES)})
             if parts[:2] == ["api", "workspaces"] and len(parts) == 2:
                 return self._json(app.list())
+            if parts == ["api", "upload-check"]:
+                scan = q.get("scan", [""])[0]
+                return self._json(app.upload_check(int(q.get("size", ["0"])[0]), app.ws(scan) if scan else None))
             if parts == ["api", "options"]:
                 from ..options import as_json
                 from ..presets import PRESETS
@@ -1519,33 +1603,9 @@ def make_handler(app: App, allow_hosts=()):
             parts, q = self._route()
             if len(parts) == 4 and parts[:2] == ["api", "workspaces"] and parts[3] == "video":
                 ws = app.ws(parts[2])
-                old = app.meta(ws).get("video")
-                # A scan's video is replaced only when asked (replace=1, after the page asked you),
-                # never by a run that is reading it.
-                if old and q.get("replace", [""])[0] != "1":
-                    raise FileExistsError(f"scan {ws.root.name!r} already has a video ({Path(old).name}): "
-                                          "replacing it needs confirming")
-                app._editable(ws)
-                fname = Path(q.get("name", ["video.mp4"])[0]).name or "video.mp4"
-                dst = ws.root / ".ui" / fname
-                dst.parent.mkdir(exist_ok=True)
-                tmp = dst.with_name(dst.name + ".part")  # a failed upload leaves the old video whole
-                remaining = int(self.headers.get("Content-Length") or 0)
-                with open(tmp, "wb") as f:
-                    while remaining:
-                        chunk = self._take(min(remaining, 1 << 20))
-                        if not chunk:
-                            break
-                        f.write(chunk)
-                        remaining -= len(chunk)
-                if remaining:
-                    tmp.unlink(missing_ok=True)
-                    raise ValueError("the upload was cut short: the video is unchanged")
-                tmp.replace(dst)
-                app.set_meta(ws, video=str(dst.relative_to(ws.root)))
-                prev = (ws.root / old).resolve() if old else None
-                if prev and prev != dst.resolve() and prev.parent == (ws.root / ".ui").resolve():
-                    prev.unlink(missing_ok=True)  # an earlier upload it replaces (not a video elsewhere)
+                if not re.fullmatch("[0-9]{1,18}", (self.headers.get("Content-Length") or "").strip()):
+                    raise Refused(HTTPStatus.LENGTH_REQUIRED, "the upload doesn't say how big the video is (Content-Length)")
+                app.upload(ws, q.get("name", ["video.mp4"])[0], self._left, self._take, q.get("replace", [""])[0] == "1")
                 return self._json(app.state(ws))
             raise KeyError(self.path)
 
