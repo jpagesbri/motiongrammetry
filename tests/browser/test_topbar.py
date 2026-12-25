@@ -93,6 +93,7 @@ def test_chooser_opens_picks_with_the_keyboard_and_closes(page):
     expect(panel).to_be_hidden()
 
 
+@pytest.mark.console_error(r"status of 404 .* at \S+/api/workspaces/try-1/")  # the page can ask about the scan once more, just as it goes
 def test_new_scan_then_delete_it(page, app):
     open_page(page, "scan")
     page.locator("#topScan").click()
