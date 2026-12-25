@@ -29,6 +29,9 @@ Python packages are locked in `docker/requirements-nvidia.txt` (from `requiremen
   for an existing folder), the downloaded AI models and `.env` with these settings. Files are written
   as your user. Videos in `videos/` (or `--videos DIR`) can be opened by path as `/videos/...`.
 - **Port**: `--port N` (default 8765, bound to 127.0.0.1 only).
+- **Other names**: `--allow-host NAME` lets the app be opened as NAME too, e.g. from your phone (see
+  [Use it from your phone](#use-it-from-your-phone)). Repeat it for several; new ones are added to the
+  remembered ones, and `--allow-host none` forgets them all.
 - **Remembered**: the settings are saved in `DATA/.env`; later runs and `update` reuse them (scans
   folder, port, GPU choice, VGGT), and a flag changes one. Each data folder is its own Docker project,
   so a second setup (`--data` elsewhere, e.g. a test) never replaces the first.
@@ -45,6 +48,32 @@ Python packages are locked in `docker/requirements-nvidia.txt` (from `requiremen
 - `mg doctor` (inside: `docker exec motiongrammetry mg doctor`; the container is named after the
   data folder's project, so a second setup in `~/test` is `motiongrammetry-test`) and the About page say
   which steps run on the GPU.
+
+## Use it from your phone
+
+The app keeps running on the computer and the phone only shows it, over a **private network** between
+your own devices. **Never give it a public address** (a port opened on the router, a public tunnel such
+as Tailscale Funnel): it has no login, so whoever can open it can see and delete your scans.
+
+With [Tailscale](https://tailscale.com) on the computer and on the phone, both signed in to your account:
+
+```bash
+tailscale serve --bg 8765                             # on the computer; prints its https:// address
+./install.sh --allow-host my-pc.example.ts.net        # that address's name, without https://
+```
+
+Then open `https://my-pc.example.ts.net` on the phone. The app stays bound to 127.0.0.1; `tailscale serve`
+passes the requests on from your private network only. `tailscale serve --https=443 off` stops it.
+
+The app refuses names it doesn't know (so that another website can't reach it through your browser) and
+says how to allow the one you used. Without Docker: `mg ui --allow-host my-pc.example.ts.net`, or
+`MG_ALLOW_HOSTS` with the names separated by commas. IP addresses are always accepted. Another proxy
+works too if it passes the `Host` header on unchanged.
+
+A video uploaded from the phone is stored on the computer, in the scan's folder
+(`workspaces/<scan>/.ui/`), before anything is made from it; the original stays on the phone. Keep the
+page open until the upload ends. It is refused before it starts if the computer's disk doesn't have room
+for the video and 1 GiB more.
 
 ## Install directly (development, without Docker)
 
