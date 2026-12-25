@@ -10,6 +10,23 @@ the image with that version, and the About page and `mg --version` show it.
 
 ## Unreleased
 
+- **Requests from other websites are refused** (part of #70): the app answers only when opened as this
+  computer (localhost, or an IP address) or as a name you allow, and takes changes only from its own
+  pages (or from no page, such as curl). To open it as another name, e.g. from your phone through
+  `tailscale serve`: `./install.sh --allow-host my-pc.example.ts.net` (remembered; `none` forgets), or
+  `mg ui --allow-host NAME` / `MG_ALLOW_HOSTS`. Opened as any other name, it says how to allow it.
+  docs/install.md has a new section, **Use it from your phone**.
+- **A video that doesn't fit is refused before it is uploaded** (part of #70), saying how much is needed
+  (the video and 1 GiB to process it) and how much is free, and no empty scan is left. An upload that
+  fails on the way leaves no partial file, and one with no size is refused instead of being saved as an
+  empty video.
+- **An unchanged model is not downloaded again** (part of #70) when you open a scan or the editor again:
+  the browser keeps it and asks whether it changed. The server now answers in HTTP/1.1, without which
+  Chromium never asked, so the app's bundled scripts and thumbnails are kept too.
+- **Deleting a scan no longer takes its duplicates' video** (part of #70): a duplicate gets the uploaded
+  video as its own (a hard link, no extra space). Duplicates made before get theirs when the original is
+  deleted or its video is replaced; if that can't be done, nothing is removed. The delete window's
+  "frees" leaves out a video that another scan keeps, and names the scans it is kept for.
 - **The 3D preview's display chooser and view options are in the Layers box** (part of #26, and #27's
   button name): the four display modes are small spheres, each drawn in its own style, at the bottom
   of Layers; click one (the shown one has a ring) or press W to cycle. The orientation button is an

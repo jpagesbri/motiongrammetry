@@ -6,7 +6,14 @@ is the reference of what each part does and how it is implemented.
 ```bash
 mg ui                       # http://127.0.0.1:8765, workspaces in ./workspaces
 mg ui --root ~/scans --port 9000
+mg ui --allow-host my-pc.example.ts.net   # also opened as that name (repeatable; or MG_ALLOW_HOSTS)
 ```
+
+- **Who can reach it** (`Access` in `web/server.py`): the app has no login, so every request's `Host`
+  must be this computer (localhost, an IP address, the `--host` name) or an allowed name, which stops DNS
+  rebinding, and a POST or PUT must have the app's own `Origin` (the scheme may differ, behind a proxy
+  that adds HTTPS) or none, as curl sends. Others get a 403 that says how to allow the name.
+  [Use it from your phone](install.md#use-it-from-your-phone) has the setup.
 
 - **Top bar** (`static/topbar.js`, styled by `topbar.css`): the same on every page, written by one
   module that names and links the pages (**Scan**, **Edit**, **Help**, **About**: renaming one is
@@ -25,7 +32,9 @@ mg ui --root ~/scans --port 9000
   on hover. Picking one hands it to the page through `mountTopbar(id, hooks)`: Scan selects it,
   Edit switches to it (through the URL's `#scan`, which asks first about unsaved edits), Help and
   About only remember it for their links, since they are read beside a working page. At its foot,
-  **New scan…** (name, local video path or upload, as the old left bar's form). Each scan's **⋯**
+  **New scan…** (name, local video path or upload, as the old left bar's form). Before an upload, here
+  and on the Scan page, the page asks the server whether the video fits (`/api/upload-check`: its size
+  plus 1 GiB for processing) and shows the numbers if not, with nothing created. Each scan's **⋯**
   menu has **Duplicate…** and **Delete…** on every page, plus **Upload a video…** / **Replace the
   video…** on the Scan page (the page adds its own items). A new or copied scan opens on the Scan
   page. Keyboard: arrows, Enter, → / ← for a scan's menu, Esc; a click outside closes it. The full
@@ -179,6 +188,9 @@ mg ui --root ~/scans --port 9000
   shows the sub-steps, the latest result, the log on request and Stop (switching to Manual, the
   Preview or another scan never stops a run). The last step, **Place your model**, checks the
   orientation. It remembers where it was per scan (browser storage).
+- **Models in the browser**: the preview's and the editor's models and point clouds have one URL each and
+  an `ETag`: the browser keeps them and asks each time whether they changed, so an unchanged one is not
+  sent again (it matters on a phone: they are tens of MB) and a changed one always is.
 - **Scans** (a scan is one video and everything made from it; on disk a folder under
   `workspaces/`): listed in the scan chooser with a thumbnail (a snapshot of the 3D view taken when
   a run produces a mesh, a keyframe until then), keyframes, faces and last activity.
@@ -188,7 +200,10 @@ mg ui --root ~/scans --port 9000
   When a scan has both an MVS and a VGGT mesh, **Clean from** picks which one is carved.
 - **Duplicate** (a scan's ⋯ menu): a new scan with the same keyframes and masks (optionally the SfM/MVS
   results too; copy-on-write on btrfs/XFS) to try other settings or VGGT without touching the
-  original. VGGT writes its own cameras, so running it where SfM cameras exist fails pre-flight
+  original. An uploaded video becomes the copy's own (a hard link, or a copy where the disk has none), so
+  it stays when the original is deleted or gets another video; a video given by path is only referred
+  to. Duplicates made by earlier versions point into the original's folder: they get their own video
+  just before the original's goes. VGGT writes its own cameras, so running it where SfM cameras exist fails pre-flight
   with a pointer to this (or `force`).
 - **All steps** (Manual): one card per stage with live progress and the sub-step it refers to (e.g.
   `DensifyPointCloud: Estimated depth-maps 12`), timings and the key numbers from the manifest
