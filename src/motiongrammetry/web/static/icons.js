@@ -11,12 +11,18 @@
 const NAMES = ['eye', 'help-circle', 'clock-exclamation', 'player-skip-back', 'player-track-prev', 'player-play', 'player-pause',
   'player-track-next', 'player-skip-forward', 'rotate-3d'];
 
-const svgs = Object.fromEntries(await Promise.all(NAMES.map(async (name) => {
-  try {
-    const r = await fetch(`/vendor/tabler-icons/${name}.svg`);
-    return [name, r.ok ? await r.text() : ''];
-  } catch { return [name, '']; }  // no icon rather than no page
-})));
+const svgs = {};
+
+/** Get more icons, for what not every page load needs (phone.js): then icon() has them. */
+export async function loadIcons(names) {
+  await Promise.all(names.filter((name) => !(name in svgs)).map(async (name) => {
+    try {
+      const r = await fetch(`/vendor/tabler-icons/${name}.svg`);
+      svgs[name] = r.ok ? await r.text() : '';
+    } catch { svgs[name] = ''; }  // no icon rather than no page
+  }));
+}
+await loadIcons(NAMES);
 
 export function icon(name) {
   const svg = svgs[name];
