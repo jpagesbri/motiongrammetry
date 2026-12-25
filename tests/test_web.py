@@ -125,6 +125,34 @@ def test_outputs_older_than_their_inputs_are_stale(tmp_path):
                                        "textured": "made before the cameras changed: re-run from Clean"}
 
 
+def test_the_list_says_what_each_scan_needs(tmp_path):
+    """Which step ran last, what is out of date, and a video uploaded after the keyframes were made."""
+    import os
+
+    app = App(tmp_path / "root")
+    ws = Workspace(app.root / "s")
+    ws.frames.mkdir(parents=True)
+    (ws.frames / "f00.jpg").write_text("jpg")
+    (ws.root / ".ui").mkdir()
+    video = ws.root / ".ui" / "clip.mp4"
+    video.write_text("mp4")
+    app.set_meta(ws, video=".ui/clip.mp4")
+    made = ws.frames.stat().st_mtime
+    os.utime(video, (made - 60, made - 60))
+
+    def listed():
+        return next(w for w in app.list() if w["name"] == "s")
+
+    assert (listed()["last_stage"], listed()["stale"], listed()["new_video"]) == (None, [], False)
+    os.utime(video, (made + 60, made + 60))  # another one, uploaded later
+    assert listed()["new_video"] is True and app.state(ws)["new_video"] is True
+    outside = tmp_path / "elsewhere.mp4"  # a video given by its path is not an upload: its date says nothing
+    outside.write_text("mp4")
+    os.utime(outside, (made + 60, made + 60))
+    app.set_meta(ws, video=str(outside))
+    assert listed()["new_video"] is False
+
+
 def test_exports_are_made_when_asked_and_reused_until_their_inputs_change(server):
     import os
 
