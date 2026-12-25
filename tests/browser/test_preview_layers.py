@@ -3,6 +3,7 @@ earlier step changed stays viewable, dimmed and marked with why, instead of bein
 
 import os
 import re
+import shutil
 import time
 
 import pytest
@@ -70,3 +71,46 @@ def test_outdated_layers_stay_dimmed_and_marked_and_the_most_advanced_one_shows(
     # an outdated layer can still be turned on
     layers.locator("input[data-layer=clean]").check()
     expect(layers.locator("input[data-layer=clean]")).to_be_checked()
+
+
+# ---------------------------------------------------------------- the thumbnail
+@pytest.mark.parametrize("first", ["the old model first", "its own first"])
+def test_a_model_that_arrives_late_never_becomes_another_scans_thumbnail(page, app, first):
+    """The page takes a scan's thumbnail from its 3D view, once the model is in. Here the scan is changed
+    while the first one's model is on its way: the second's thumbnail is taken from its own model, once."""
+    other = "other"
+    shutil.copytree(app.root / SCAN, app.root / other)
+    for name in (SCAN, other):
+        (app.root / name / ".ui" / "preview.jpg").unlink(missing_ok=True)
+    held, thumbnails = {}, []
+    page.route("**/api/workspaces/*/mesh/*.glb", lambda route: held.setdefault(route.request.url.split("/")[-3], route))
+    page.on("request", lambda r: thumbnails.append(r.url.split("/")[-2]) if r.method == "POST" and r.url.endswith("/preview") else None)
+
+    def model_asked(name):
+        for _ in range(100):
+            if name in held:
+                return
+            page.wait_for_timeout(50)
+        raise AssertionError(f"{name}'s model was never asked for")
+
+    def model_arrives(name):
+        with page.expect_response(f"**/api/workspaces/{name}/mesh/*.glb"):
+            held[name].continue_()
+        page.wait_for_timeout(700)  # read, shown, and a thumbnail taken if one is going to be
+
+    page.goto(f"/#{SCAN}")
+    model_asked(SCAN)
+    page.locator("#topScan").click()
+    page.locator(f'#scanPanel .sc-pick[data-name="{other}"]').click()
+    model_asked(other)
+    if first == "the old model first":
+        model_arrives(SCAN)
+        assert thumbnails == []
+        model_arrives(other)
+    else:
+        model_arrives(other)
+        assert thumbnails == [other]
+        model_arrives(SCAN)
+    assert thumbnails == [other]
+    assert (app.root / other / ".ui" / "preview.jpg").is_file()
+    assert not (app.root / SCAN / ".ui" / "preview.jpg").exists()
