@@ -1677,3 +1677,9 @@ def _raw_get(base, path, etag=None):
     out = r.status, r.headers, r.read()
     c.close()
     return out
+
+
+@pytest.mark.parametrize("name", ["https://my-pc.example.ts.net", "my-pc.example.ts.net:8765", "*.example.ts.net"])
+def test_a_wrong_allowed_name_stops_the_start_instead_of_being_ignored(tmp_path, name):
+    with pytest.raises(ValueError, match="not a host name to allow"):
+        web_server.serve(tmp_path / "root", "127.0.0.1", 0, [name])
