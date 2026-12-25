@@ -1,7 +1,7 @@
 // The phone's 3D and Photos (phonescan.js has its screens and tabs): the Preview's two views, by touch.
 //
 // - 3D: the fingers turn, move and zoom through the view's own controls (navigation.js); here is the panel at
-//   the bottom, one layer at a time, and a tap on a camera, which opens its photo.
+//   the bottom, one layer at a time, with the look behind its button, and the cameras, whose photo a tap opens.
 // - Photos: the frame viewer's canvas, with the swipe to the next, pinch and drag, and the 3D view's strip
 //   of thumbnails lent to it.
 //
@@ -17,8 +17,8 @@ import { sheet } from '/phone.js';
 import { touch, touchHint, endHint } from '/touch.js';
 
 const $ = (id) => document.getElementById(id);
-const LAYERS = [['custom', 'Edited model'], ['textured', 'Coloured model'], ['clean', 'Plain model'], ['raw', 'Raw mesh'], ['dense', 'Points'], ['sparse', 'Points']];
-const LOOKS = [['textured', 'Colours'], ['solid', 'Plain'], ['wire', 'Wireframe']];
+const LAYERS = [['custom', 'Edited'], ['textured', 'Colour'], ['clean', 'Plain'], ['raw', 'Raw'], ['dense', 'Points'], ['sparse', 'Points']];
+const LOOKS = [['textured', 'Colours'], ['solid', 'Grey'], ['wire', 'Wireframe']];
 const HINTS = { '3d': ['pv3d', 'One finger turns · two fingers move and zoom'], photos: ['pvFrames', 'Swipe for the next · pinch to zoom'] };
 
 export function phoneViews(P, { add, lend }) {
@@ -26,22 +26,18 @@ export function phoneViews(P, { add, lend }) {
 
   function build() {
     add($('pv3d'), `<section class="mp-panel" id="mpPanel" aria-label="Layers and look">
-      <button type="button" class="mp-grab" id="mpGrab" aria-expanded="false" aria-controls="mpPanelIn"><span class="mp-old-ico" id="mpOldIco" hidden>${icon('clock-exclamation')}</span><b id="mpLayer">Loading…</b></button>
-      <div id="mpPanelIn" hidden><div class="mp-chips" id="mpLayers" role="group" aria-label="Layer"></div>
-        <p id="mpOld" hidden></p>
-        <label class="mp-row">Show where you filmed from<input type="checkbox" id="mpCams"></label>
+      <div class="mp-pop" id="mpPanelIn" hidden>
         <div class="seg" id="mpLook" role="group" aria-label="Look">${LOOKS.map(([k, l]) => `<button type="button" data-look="${k}">${l}</button>`).join('')}</div>
         <div id="mpOpts"></div>
-        <button type="button" class="mp-item" id="mpUp">${icon('rotate-3d')}<span>Which way is up</span></button></div></section>`);
+        <button type="button" class="mp-item" id="mpUp">${icon('rotate-3d')}<span>Which way is up</span></button></div>
+      <p id="mpOld" hidden></p>
+      <div class="mp-dock"><div class="seg" id="mpLayers" role="group" aria-label="Layer"></div>
+        <button type="button" class="mp-round" id="mpGrab" aria-label="Look and options" aria-expanded="false" aria-controls="mpPanelIn">${icon('adjustments-horizontal')}</button></div></section>`);
+    add($('pv3d'), `<button type="button" class="mp-round" id="mpCams" aria-label="Show where you filmed from" aria-pressed="false">${icon('camera')}</button>`);
     add($('orientHome'), '<div class="mp-orhead" id="mpOrHead"><b>Which way is up</b><button type="button" class="mp-ic" id="mpOrClose" aria-label="Close">✕</button></div>', true);
-    let pulled = 0;  // the line at the bottom: a tap, or a pull up or down
-    touch($('mpGrab'), {
-      one(dx, dy) { pulled += dy; if (Math.abs(pulled) > 24) unfold(pulled < 0); },
-      tap: () => unfold($('mpPanelIn').hidden), end() { pulled = 0; },
-    });
-    $('mpGrab').addEventListener('click', (e) => { if (!e.detail) unfold($('mpPanelIn').hidden); });  // Enter, a screen reader
+    $('mpGrab').addEventListener('click', () => unfold($('mpPanelIn').hidden));
     $('mpLayers').addEventListener('click', (e) => { const b = e.target.closest('[data-layer]'); if (b) P.showLayer(b.dataset.layer); });
-    $('mpCams').addEventListener('change', () => P.switchLayer('cameras', $('mpCams').checked));
+    $('mpCams').addEventListener('click', () => P.switchLayer('cameras', !P.layerOn.cameras));
     $('mpLook').addEventListener('click', (e) => { const b = e.target.closest('[data-look]'); if (b) P.setDisplay(b.dataset.look); });
     $('mpUp').addEventListener('click', () => { unfold(false); P.orient(); });
     $('mpOrClose').addEventListener('click', () => {
@@ -49,7 +45,7 @@ export function phoneViews(P, { add, lend }) {
       sheet({ title: 'Save which way is up?', text: 'You turned the model. Every export uses it once it is saved.', close: 'Go on turning it',
         buttons: [{ label: 'Save', kind: 'main', run: () => $('orSave').click() }, { label: 'Don\'t save', run: P.orient }] });
     });
-    touch($('view').querySelector('canvas'), { when: P.onPhone, tap: P.tapModel });
+    touch($('view').querySelector('canvas'), { when: P.onPhone, tap: (e) => { if (!$('mpPanelIn').hidden) unfold(false); else P.tapModel(e); } });  // a tap beside the open options closes them
     swipes();
   }
   const unfold = (on) => { $('mpPanelIn').hidden = !on; $('mpGrab').setAttribute('aria-expanded', on); };
@@ -58,11 +54,12 @@ export function phoneViews(P, { add, lend }) {
     lend($('viewOpts'), $('mpOpts')); lend($('strip'), $('pvFrames'));
     $('fvSeg').querySelector('[data-fv=overlay]').textContent = 'Subject';
     for (const id of ['mpPanel', 'mpOrHead']) $(id).hidden = false;
+    layers();
     centred = '';
   }
   function leave() {
     $('fvSeg').querySelector('[data-fv=overlay]').textContent = 'Overlay';
-    for (const id of ['mpPanel', 'mpOrHead']) $(id).hidden = true;
+    for (const id of ['mpPanel', 'mpCams', 'mpOrHead']) $(id).hidden = true;
     shown(null);
   }
 
@@ -73,10 +70,10 @@ export function phoneViews(P, { add, lend }) {
     const html = have.map(([k, l]) => `<button type="button" data-layer="${k}" aria-pressed="${k === now?.[0]}">${l}${old[k] ? icon('clock-exclamation') : ''}</button>`).join('');
     if (html !== chips) $('mpLayers').innerHTML = chips = html;
     const why = now && old[now[0]];
-    $('mpLayer').textContent = now?.[1] || (have.length ? 'Nothing shown' : 'No model yet');
-    $('mpOldIco').hidden = $('mpOld').hidden = !why;
+    $('mpLayers').hidden = !have.length;
+    $('mpOld').hidden = !why;
     $('mpOld').textContent = why ? `Out of date: ${why}.` : '';
-    $('mpCams').checked = P.layerOn.cameras;
+    $('mpCams').hidden = !L.cameras; $('mpCams').setAttribute('aria-pressed', P.layerOn.cameras);
     for (const b of $('mpLook').children) {
       const on = b.dataset.look === P.display;
       b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);

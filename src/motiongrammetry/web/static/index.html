@@ -536,10 +536,11 @@ function defaultLayers(L) {
   ['custom', 'textured', 'clean', 'raw'].forEach((k) => { layerOn[k] = k === top; });
   layerOn.dense = top === 'dense';
   layerTop = top;
-  if (phone.on) onlyLayer(top);
+  if (phone.on) { onlyLayer(top); layerOn.cameras = !MODELS.includes(top); }
 }
 // A phone shows one layer at a time (phoneviews.js), with the cameras or not.
 const ONE_OF = ADVANCED.filter((k) => k !== 'cameras');
+const MODELS = ['custom', 'textured', 'clean', 'raw'];  // there a phone shows the model alone: the cameras are one tap away
 function onlyLayer(k) { ONE_OF.forEach((x) => { layerOn[x] = x === k; }); }
 let mobile = null;         // the phone's screens (phonescan.js), once the page has read the scans
 
@@ -844,10 +845,18 @@ async function switchLayer(k, on) {  // show a layer, loaded the first time, or 
   } else if (layerObj[k]) { layerObj[k].visible = on; render(); }
   refreshHoles(); refreshViewOpts();
 }
-let sparseWas = true;  // the wide layout's Sparse points, while a phone shows one layer
+let sparseWas = true, camsWas = true;  // the wide layout's Sparse points and Cameras, while a phone shows one layer
 function onlyOne(on) {  // the phone layout started or stopped applying
-  if (on) { sparseWas = layerOn.sparse; const k = ONE_OF.find((x) => layerOn[x] && wsState?.layers[x]); if (k) showLayer(k); }
-  else { switchLayer('sparse', sparseWas && !!wsState?.layers.sparse); layerOn.sparse = sparseWas; renderLayerToggles(); }
+  if (on) {
+    sparseWas = layerOn.sparse; camsWas = layerOn.cameras;
+    const k = ONE_OF.find((x) => layerOn[x] && wsState?.layers[x]);
+    if (MODELS.includes(k)) switchLayer('cameras', false);
+    if (k) showLayer(k);
+  } else {
+    switchLayer('sparse', sparseWas && !!wsState?.layers.sparse); layerOn.sparse = sparseWas;
+    if (layerObj.cameras) switchLayer('cameras', camsWas); else layerOn.cameras = camsWas;
+    renderLayerToggles();
+  }
 }
 function showLayer(k) {  // this one alone, on a phone
   onlyLayer(k);

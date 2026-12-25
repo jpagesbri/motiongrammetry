@@ -23,6 +23,8 @@ copied unchanged, so the app works offline.
 | `dots-vertical.svg` | `dots-vertical` | Phone: the menu |
 | `plus.svg` | `plus` | Phone: New scan |
 | `list-check.svg` | `list-check` | Phone: the Progress tab |
+| `camera.svg` | `camera` | Phone, 3D: show where you filmed from |
+| `adjustments-horizontal.svg` | `adjustments-horizontal` | Phone, 3D: look and options |
 | `cube.svg` | `cube` | Phone: the 3D tab, See it in 3D |
 | `photo.svg` | `photo` | Phone: the Photos tab |
 | `video.svg` | `video` | Phone: Film it now, Film again |

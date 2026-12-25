@@ -36,10 +36,11 @@ mg ui --allow-host my-pc.example.ts.net   # also opened as that name (repeatable
   browser allows it (over HTTPS), and asks before you leave the page. For the list, `/api/workspaces` also
   gives each scan's `last_stage`, `stale` steps and `new_video` (uploaded after the keyframes were made).
 - **3D and Photos by touch** (`static/phoneviews.js`, `static/touch.js`): the Preview's own canvases, on a
-  phone. In 3D the fingers go through the same controls as the mouse (`navigation.js`). The panel at the
-  bottom shows one layer at a time (Edited, Coloured or Plain model, Raw mesh, Points: the dense cloud,
-  else the sparse points), the cameras or not, the look, and borrows View options; **Which way is up** opens
-  the orientation tools. A layer that is out of date has a clock, and the reason in words when it shows. A
+  phone. In 3D the fingers go through the same controls as the mouse (`navigation.js`). A row at the
+  bottom shows one layer at a time (Edited, Colour, Plain, Raw, Points: the dense cloud, else the sparse
+  points); the button beside it opens the look, View options (borrowed) and **Which way is up**, the
+  orientation tools. A model opens alone: a button shows the cameras. A layer that is out of date has a
+  clock, and the reason in words when it shows. A
   tap on a camera opens its photo: the nearest one drawn within 24 px, unless the model hides it. Photos is
   the frame viewer with the 3D view's strip of thumbnails lent to it (they load as they come into view); the
   photos on each side of the current one are loaded ahead for the swipe. `touch(el, …)` tells one finger, two,
