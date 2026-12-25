@@ -246,6 +246,7 @@ def test_help_and_about_lead_back(page, app):
         expect(page.locator("#mpCards")).to_be_visible()
 
 
+@pytest.mark.console_error(r"status of 404")  # the page can ask about the scan once more, just as it goes
 def test_deleting_a_scan_goes_to_the_list(page, app):
     progress(page, EMPTY)
     menu(page, "Delete")
