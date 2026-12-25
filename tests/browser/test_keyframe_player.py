@@ -66,7 +66,7 @@ def test_the_buttons_step_select_highlight_and_fly(page):
 
 
 def test_the_last_frame_is_scrolled_into_the_strip_without_scrolling_the_page(page):
-    page.set_viewport_size({"width": 700, "height": 800})  # the strip is narrower than its 12 thumbnails
+    page.set_viewport_size({"width": 760, "height": 800})  # the strip is narrower than its 12 thumbnails
     open_preview(page)
     strip = page.locator("#strip")
     assert strip.evaluate("(s) => s.scrollWidth > s.clientWidth")
@@ -179,7 +179,7 @@ def tab(page, value):
 
 
 def test_after_dragging_the_strip_s_scrollbar_the_arrows_step_the_frames_not_the_tabs(page):
-    page.set_viewport_size({"width": 700, "height": 800})  # the strip scrolls
+    page.set_viewport_size({"width": 760, "height": 800})  # the strip scrolls
     open_preview(page)
     keyboard_focus(page, tab(page, "3d"))  # a tab holding the focus, the arrows its own
     thumb = page.locator("#strip > .mgsb .mgsb-track.h .mgsb-thumb")

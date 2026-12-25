@@ -8,11 +8,13 @@
 // Export… opens the Export window (export.js) for that scan, on every page; each scan's ⋯ menu has
 // Export… too, for that scan.
 // pagehelp.js adds the page's help button (?) before the GitHub link, on every page but Help.
+// On a phone the bar shows a back arrow, a title and a ⋮ menu instead (phone.js, phone.css).
 // Importing scrollbar.js gives every page the app's own scrollbar on all its scroll areas.
 
 import '/scrollbar.js';
 import { initChooser, chooserScan } from '/scanchooser.js';
 import { openExport } from '/export.js';
+import { phoneBar, pageItems } from '/phone.js';
 export { updateScans, checkUpload, uploadVideo, uploadNewScan, thumbUrl } from '/scanchooser.js';
 
 export const PAGES = [
@@ -66,6 +68,11 @@ export function mountTopbar(id, hooks = {}) {
     deleted: (name, scans) => { forgetScan(name); if (!HOLDS_SCAN.has(id) && scan === name) showScan(null, true); hooks.deleted?.(name, scans); },
   });
   document.getElementById('topExport').addEventListener('click', () => openExport(scan));
+  // The phone's bar (the Scan page sets its own: phonescan.js). Back is where you came from in the app, else the scan.
+  if (id !== 'scan') phoneBar({ title: pageLabel(id), menu: () => pageItems(id), back: () => {
+    if (history.length > 1 && document.referrer.startsWith(location.origin + '/')) history.back();
+    else location.href = '/' + (scan ? '#' + encodeURIComponent(scan) : '');
+  } });
   // Help and About have no scan of their own: they show the one last opened (or ?scan=).
   if (!HOLDS_SCAN.has(id)) showScan(new URLSearchParams(location.search).get('scan') || store.get(), true);
 }

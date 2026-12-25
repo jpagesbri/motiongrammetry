@@ -145,17 +145,21 @@ function showCard(b) {  // a bigger picture and the details, beside the list
   card.style.left = Math.max(8, p.left - card.offsetWidth - 8) + 'px';
 }
 
-// The "⋯" menu of one scan: the page's own actions, then Duplicate and Delete.
+/** What a scan's menu offers: the page's own actions, then Duplicate and Delete. */
+export function scanItems(w) {
+  return [...(hooks.actions(w) || []),
+    { id: 'duplicate', label: 'Duplicate…', title: w.stages?.frames ? 'a copy with the same keyframes and masks, to try other settings or VGGT without touching this one'
+      : 'make the keyframes first: a copy starts from them', disabled: !w.stages?.frames, run: () => openDuplicate(w) },
+    { sep: true },
+    { id: 'delete', label: 'Delete…', danger: true, title: "remove this scan's folder and everything made from it", run: () => openDelete(w) }];
+}
+// The "⋯" menu of one scan.
 function toggleMenu(btn) {
   const open = panel.querySelector('.sc-menu');
   if (open) { const same = open.dataset.for === btn.dataset.more; closeMenu(); if (same) return; }
   const w = scans?.find((x) => x.name === btn.dataset.more); if (!w) return;
   card.hidden = true;
-  const items = [...(hooks.actions(w) || []),
-    { label: 'Duplicate…', title: w.stages?.frames ? 'a copy with the same keyframes and masks, to try other settings or VGGT without touching this one'
-      : 'make the keyframes first: a copy starts from them', disabled: !w.stages?.frames, run: () => openDuplicate(w) },
-    { sep: true },
-    { label: 'Delete…', danger: true, title: "remove this scan's folder and everything made from it", run: () => openDelete(w) }];
+  const items = scanItems(w);
   const m = Object.assign(document.createElement('div'), { className: 'sc-menu' });
   m.setAttribute('role', 'menu'); m.dataset.for = w.name;
   m.innerHTML = items.map((it, i) => it.sep ? '<hr>' : `<button role="menuitem" data-i="${i}" class="${it.danger ? 'danger' : ''}"
@@ -230,10 +234,11 @@ export async function checkUpload(file, scan = null) {
 }
 
 /** A new scan from a video file. One that doesn't fit creates nothing, and if the server still refuses
- *  the upload, the scan just made for it goes again. */
-export async function uploadNewScan(name, file, progress) {
+ *  the upload, the scan just made for it goes again. `created()` runs once the scan exists, before the upload. */
+export async function uploadNewScan(name, file, progress, created) {
   await checkUpload(file);
   await post('/api/workspaces', { name });
+  created?.();
   try { await uploadVideo(name, file, { progress }); } catch (e) {
     if (e.refused) await post(`/api/workspaces/${enc(name)}/delete`, { confirm: name }).catch(() => {});
     throw e;
@@ -261,7 +266,7 @@ export function uploadVideo(name, file, { replace = false, progress } = {}) {
 // makes it under the typed name, or, with no name, under the file's (with a free suffix if taken).
 export function openNew() {
   const $ = openModal('New scan', '', `
-    <label class="sc-field">Name <input type="text" id="scNewName" placeholder="mouse-01" autocomplete="off" spellcheck="false"></label>
+    <label class="sc-field">Name <input type="text" id="scNewName" placeholder="mouse-01" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     <label class="sc-field">Video on this computer <input type="text" id="scNewPath" placeholder="local video path (optional)" spellcheck="false"></label>
     <div class="sc-btns"><button class="sc-btn primary" id="scCreate">Create</button>
       <label class="sc-btn" title="upload a video file into the new scan: named as typed, or after the file">Upload video…<input type="file" id="scUpload" accept="video/*" hidden></label>
@@ -305,7 +310,7 @@ export function openNew() {
 function openDuplicate(w) {
   const $ = openModal('Duplicate scan', w.name, `
     <p>A new scan with the same keyframes and masks, to try other settings or VGGT without touching <b>${esc(w.name)}</b>.</p>
-    <label class="sc-field">Name of the copy <input type="text" id="scDupName" value="${esc(w.name)}-copy" autocomplete="off" spellcheck="false"></label>
+    <label class="sc-field">Name of the copy <input type="text" id="scDupName" value="${esc(w.name)}-copy" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     <label class="sc-check" title="SfM/MVS copies are instant on btrfs/XFS, a full copy elsewhere"><input type="checkbox" id="scDupRecon"> include SfM / MVS results</label>
     <div class="sc-btns"><button class="sc-btn primary" id="scDupGo">Duplicate</button><button class="sc-btn" data-cancel>Cancel</button></div>
     <div class="sc-err" id="scErr"></div>`);
@@ -328,7 +333,7 @@ function openDelete(w) {
     <p>This removes the scan's folder and everything in it: keyframes, masks, cameras, raw and clean meshes, the textured
     model, your edits and orientation, exports, and the video if it was uploaded. <b>It cannot be undone.</b></p>
     <p class="muted" id="scDelInfo">measuring…</p>
-    <label class="sc-field inline">Type <code>${esc(name)}</code> to confirm <input type="text" id="scDelConfirm" autocomplete="off" spellcheck="false"></label>
+    <label class="sc-field inline">Type <code>${esc(name)}</code> to confirm <input type="text" id="scDelConfirm" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     <div class="sc-btns"><button class="sc-btn danger-solid" id="scDelGo" disabled>Delete for good</button><button class="sc-btn" data-cancel>Cancel</button></div>
     <div class="sc-err" id="scErr"></div>`);
   const go = $('#scDelGo'), box = $('#scDelConfirm');
