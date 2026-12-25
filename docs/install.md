@@ -80,8 +80,12 @@ icons, nothing of your scans. **Create shortcut**, where Chrome offers it, keeps
 
 A video uploaded from the phone is stored on the computer, in the scan's folder
 (`workspaces/<scan>/.ui/`), before anything is made from it; the original stays on the phone. Keep the
-page open until the upload ends. It is refused before it starts if the computer's disk doesn't have room
-for the video and 1 GiB more.
+page open until the upload ends. If the connection drops it goes on by itself, and after the page was closed,
+when you choose the same video again. A video filmed with **Film it now** may be only in the page and not in
+the phone's gallery, depending on the phone; to be able to choose it again, film with the camera app and use
+**Choose a video**. An upload that nobody continues for 7 days is removed. It is refused before it starts if the
+computer's disk doesn't have room for the video and 1 GiB more. Once the keyframes are made, **⋮ → Remove the
+video** frees its space and keeps the results.
 
 ## Install directly (development, without Docker)
 

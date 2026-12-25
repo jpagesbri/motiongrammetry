@@ -33,8 +33,9 @@ mg ui --allow-host my-pc.example.ts.net   # also opened as that name (repeatable
   page, notes, log and buttons, and gives them back when the window gets wide, so a step's options and
   what it asks are the same code in both. The time left comes from this scan's last runs, else from the
   steps' usual ranges, and is left out once a step takes longer. An upload keeps the screen on where the
-  browser allows it (over HTTPS), and asks before you leave the page. For the list, `/api/workspaces` also
-  gives each scan's `last_stage`, `stale` steps and `new_video` (uploaded after the keyframes were made).
+  browser allows it (over HTTPS). For the list, `/api/workspaces` also
+  gives each scan's `last_stage`, `stale` steps, `new_video` (uploaded after the keyframes were made), `upload` (an unfinished one) and
+  `video_size` (an uploaded one, stored in the scan).
 - **3D and Photos by touch** (`static/phoneviews.js`, `static/touch.js`): the Preview's own canvases, on a
   phone. In 3D the fingers go through the same controls as the mouse (`navigation.js`). A row at the
   bottom shows one layer at a time (Edited, Colour, Plain, Raw, Points: the dense cloud, else the sparse
@@ -68,8 +69,9 @@ mg ui --allow-host my-pc.example.ts.net   # also opened as that name (repeatable
   **New scan…** (name, local video path or upload, as the old left bar's form). Before an upload, here
   and on the Scan page, the page asks the server whether the video fits (`/api/upload-check`: its size
   plus 1 GiB for processing) and shows the numbers if not, with nothing created. Each scan's **⋯**
-  menu has **Duplicate…** and **Delete…** on every page, plus **Upload a video…** / **Replace the
-  video…** on the Scan page (the page adds its own items). A new or copied scan opens on the Scan
+  menu has **Duplicate…** and **Delete…** on every page, **Remove the video…** for an uploaded one, **Discard
+  the upload…** for one that stopped, plus **Upload a video…** / **Replace the video…** / **Continue the
+  upload…** on the Scan page (the page adds its own items). A new or copied scan opens on the Scan
   page. Keyboard: arrows, Enter, → / ← for a scan's menu, Esc; a click outside closes it. The full
   scans and workspaces page (#24) will get a "Manage scans…" entry at the foot.
 - **Export, on every page** (`static/export.js`, styled by `export.css`): the Export window is one
@@ -227,6 +229,31 @@ mg ui --allow-host my-pc.example.ts.net   # also opened as that name (repeatable
 - **Scans** (a scan is one video and everything made from it; on disk a folder under
   `workspaces/`): listed in the scan chooser with a thumbnail (a snapshot of the 3D view taken when
   a run produces a mesh, a keyframe until then), keyframes, faces and last activity.
+- **Uploads** (`static/upload.js`, `web/uploads.py`): every place that takes a video sends it in pieces, and goes
+  on from the last byte the computer has. The requests follow the ideas of the IETF's draft for resumable uploads
+  (offsets, 409 with the right one, the newest request wins) in plain JSON and `PUT`; `uploads.py` lists them.
+  - **On disk:** `<scan>/.ui/upload.part` is what has arrived, its length is the offset, and `upload.json` says what
+    is being sent. At the end the file is flushed, renamed to the video's name, and only then does the scan point
+    to it and the video it replaces go. A crash at any point leaves one or the other. A new scan is created in the
+    same request as its upload, so one that is refused leaves no scan.
+  - **Never mixed:** each page makes a random key. Continuing takes the upload over with a new key, and a request
+    still writing for the old one is stopped first; from then on that page is refused. A piece at any offset but
+    the next is refused and changes nothing. To continue, the file must have the same name, size and sample (12
+    bits of 16 kB spread over all of it), and the bits that have arrived must be what is stored.
+  - **The page** retries after 1, 2, 4 … 30 s, and at once when the phone is online again or the page visible; a
+    request that sends nothing for 30 s is given up and tried again. After 15 minutes of that it stops, with **Try
+    again**. What the server refuses (no room, another page went on with it) stops it at once, with the reason.
+  - **Pieces are 64 MB:** the computer keeps what arrives of a piece that is cut, so big ones lose nothing, and each
+    costs a round trip or two.
+  - **Room:** what is still to come, plus what other uploads are still bringing, plus 1 GiB must be free, at the start
+    and at each piece (507).
+  - **Abandoned:** at the start and every hour, `Uploads.sweep` removes uploads that got nothing for 7 days, and
+    `.part` files of earlier versions as old. Only those files: the scan stays, with `upload_removed` in its
+    `meta.json`, which the pages show.
+- **Remove the video** (`App.remove_video`): only an uploaded one (a file in the scan's `.ui/`), once keyframes were made
+  from it, and never during a run or with an unfinished upload. `/size` says what it frees: nothing when another scan
+  has a hard link to it. Older duplicates that point to it get a link of their own first. `video_removed` in
+  `meta.json` lets the first step say why it has no video.
 - **Manual** (Run tab) and the scan chooser: create a scan from a local video path or an upload, tick the stages to run,
   pick a preset, set basic or advanced options (generated from `options.py`), **Check** (pre-flight
   only), run and cancel (stages run as `mg` subprocesses). Shows the disk the depth maps will need.

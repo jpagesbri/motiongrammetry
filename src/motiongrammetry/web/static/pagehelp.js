@@ -82,7 +82,7 @@ export const VIEWS = {
 };
 
 // The Scan page's views on a phone (phonescan.js): its own words, as there is no mouse, no keys and no side by side.
-const PHONE_MORE = '#phone', PHONE_INTRO = 'Three tabs at the bottom: <b>Progress</b> runs the scan, <b>3D</b> shows the model, <b>Photos</b> the pictures taken from your video. <b>⋮</b> has the rest: Export, Film again, Duplicate, Delete.';
+const PHONE_MORE = '#phone', PHONE_INTRO = 'Three tabs at the bottom: <b>Progress</b> runs the scan, <b>3D</b> shows the model, <b>Photos</b> the pictures taken from your video. <b>⋮</b> has the rest: Export, Film again, Duplicate, Remove the video, Delete.';
 const PHONE_ASSISTED = [
   'The top says what the scan is doing, or what it needs from you, with the button to go on.',
   'If something looks wrong it stops and asks, before building on it. Read the note, then choose.',
