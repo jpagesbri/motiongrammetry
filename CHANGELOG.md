@@ -24,6 +24,8 @@ the image with that version, and the About page and `mg --version` show it.
   screen: swipe for the next, pinch to zoom, drag to move, with Photo, Subject and Mask and a strip of
   thumbnails under them. The camera path's map moves and zooms the same way, and a tap opens a photo. Each
   view says once what the fingers do. The mouse and the keys work as before.
+- **The app can go on a phone's home screen**: **Add to Home screen** or **Install app** in the browser's
+  menu gives it an icon, and from there it opens full screen, without the address bar (Help → *On a phone*).
 - **On a phone, the bottom bar and New scan no longer go off the screen**: the page is now fixed to what is
   visible, instead of to a height that can lag behind the browser's address bar.
 - **The Scan page fits windows from 700 to 1100 px wide**: it stacked its parts, so the page scrolled and

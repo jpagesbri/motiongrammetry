@@ -46,6 +46,10 @@ mg ui --allow-host my-pc.example.ts.net   # also opened as that name (repeatable
   and a tap apart, for these and for the camera path's map: a finger that moved 8 px, or a second one, is
   never a tap. `touchHint` shows each view's line once per browser (`mg.touch.hints`). The page itself stays
   put: the views say `touch-action: none`.
+- **On the home screen** (`static/app.webmanifest`, `static/app-*.png`): every page links the manifest, so a
+  phone's browser can install the app and open it without its own bars (`display: standalone`). There is no
+  service worker: Chrome asks for none, and the app is of no use without the computer. On a phone the page's
+  frame is `position: fixed; inset: 0`, not a height in `dvh`, so its bottom bar follows what is visible.
 - **Icons** (`static/icons.js`): the app's icons come from [Tabler Icons](https://tabler.io/icons)
   (MIT), vendored with only the icons used in `static/vendor/tabler-icons/` (its README gives the
   version and how to add one: copy the SVG, add its name to `icons.js`). `icon('eye')` returns

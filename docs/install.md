@@ -73,6 +73,11 @@ works too if it passes the `Host` header on unchanged.
 On a phone the pages have a layout of their own: **New scan** can film directly, and once the upload is
 complete the run goes on without the phone. Help → *On a phone* has the rest.
 
+To have it full screen, without the address bar, choose **Add to Home screen** (or **Install app**) in the
+phone browser's menu and open it from its icon. It is the same page and still needs the private network.
+Chrome on Android has Google make the icon's app: it sends Google the page's address, its name and its
+icons, nothing of your scans. **Create shortcut**, where Chrome offers it, keeps the address bar.
+
 A video uploaded from the phone is stored on the computer, in the scan's folder
 (`workspaces/<scan>/.ui/`), before anything is made from it; the original stays on the phone. Keep the
 page open until the upload ends. It is refused before it starts if the computer's disk doesn't have room

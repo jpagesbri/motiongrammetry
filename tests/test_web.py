@@ -2,6 +2,7 @@
 
 import errno
 import http.client
+import io
 import json
 import os
 import re
@@ -820,6 +821,28 @@ def test_advice_reads_the_results_and_suggests_what_to_change(server):
     status, r = call(base + "/api/assist")
     assert status == 200 and "person" in r["subjects"] and "partial" in r["coverage"]
     assert r["pause_on"] == ["camera-path-jump", "cameras-far-away", "cameras-collapsed"]  # what assisted runs stop on
+
+
+def test_the_app_can_be_put_on_a_phones_home_screen(server):
+    """What Chrome asks of an app it installs: a manifest on every page with a name, a start page, a display
+    without the browser's bars, and icons of 192 and 512 px. No service worker is needed."""
+    from PIL import Image
+
+    base, _ = server
+    for page in ("/", "/edit", "/help", "/about"):
+        with urllib.request.urlopen(base + page) as r:
+            assert b'<link rel="manifest" href="/app.webmanifest">' in r.read(), page
+    with urllib.request.urlopen(base + "/app.webmanifest") as r:
+        assert r.headers["Content-Type"] == "application/manifest+json"
+        m = json.loads(r.read())
+    assert m["name"] == "motiongrammetry" and m["display"] == "standalone"
+    assert (m["id"], m["start_url"], m["scope"]) == ("/", "/", "/")
+    assert {(i["sizes"], i["purpose"]) for i in m["icons"]} == {("192x192", "any"), ("512x512", "any"), ("512x512", "maskable")}
+    for i in m["icons"]:
+        with urllib.request.urlopen(base + i["src"]) as r:
+            assert r.headers["Content-Type"] == i["type"] == "image/png"
+            assert "{}x{}".format(*Image.open(io.BytesIO(r.read())).size) == i["sizes"]
+    assert call(base + "/none.webmanifest")[0] == 404 and call(base + "/none.png")[0] == 404
 
 
 def test_help_page_is_served(server):
