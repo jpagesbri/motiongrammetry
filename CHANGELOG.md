@@ -10,6 +10,16 @@ the image with that version, and the About page and `mg --version` show it.
 
 ## Unreleased
 
+- **The app has a phone layout** (#71). On a narrow screen, or a phone held sideways, the same pages
+  adapt; on a computer nothing changes. It opens on your scans, each with a line on how it is going, or
+  what it needs from you. **New scan** films with the phone's camera or takes a video, shows how much is
+  sent and how long is left, and offers to try again if the connection drops; then one button starts it.
+  A scan has three tabs, **Progress**, **3D** and **Photos**; Progress says what is running, asks when a
+  step needs an answer, and has every step's options, Assisted or Manual, under **All steps**. ⋮ has
+  Export, Film again, Duplicate, Delete, Help and About. The windows slide up from the bottom. Editing
+  still needs a bigger screen, and says so.
+- **The Scan page fits windows from 700 to 1100 px wide**: it stacked its parts, so the page scrolled and
+  the top bar went with it. It now keeps the same layout as in a wide window.
 - **Requests from other websites are refused** (part of #70): the app answers only when opened as this
   computer (localhost, or an IP address) or as a name you allow, and takes changes only from its own
   pages (or from no page, such as curl). To open it as another name, e.g. from your phone through

@@ -22,6 +22,19 @@ mg ui --allow-host my-pc.example.ts.net   # also opened as that name (repeatable
   opened on Scan or Edit (browser storage, `mg.scan`), or none; the Scan and Edit links keep that
   scan. Between the pages and the chip, the page's status line (the run on Scan, unsaved edits on
   Edit).
+- **Phone layout** (`static/phone.js`, `phone.css`, `phonescan.js`): the same pages, adapted when the window
+  is 700 px wide or less, or is a phone held sideways. That condition is written once per page, as the
+  media query of its `phone.css` link, and `phone.js` follows the same one, live: above it no rule and no
+  element of the phone's is in use. `phone.js` has what every page shares: the top bar (back, title, ⋮),
+  the sheets from the bottom, and `onPhone(fn)`. `phonescan.js` is the Scan page: the list of scans (`/`),
+  New scan (`/?screen=new`), a scan (`/#name`) with Progress, 3D and Photos, each an entry of the browser's
+  history, so its Back button does what the back arrow does (with a window open, it closes that). The
+  views are the page's own: 3D and Photos are the Preview's two, and Progress borrows the Run tab's step
+  page, notes, log and buttons, and gives them back when the window gets wide, so a step's options and
+  what it asks are the same code in both. The time left comes from this scan's last runs, else from the
+  steps' usual ranges, and is left out once a step takes longer. An upload keeps the screen on where the
+  browser allows it (over HTTPS), and asks before you leave the page. For the list, `/api/workspaces` also
+  gives each scan's `last_stage`, `stale` steps and `new_video` (uploaded after the keyframes were made).
 - **Icons** (`static/icons.js`): the app's icons come from [Tabler Icons](https://tabler.io/icons)
   (MIT), vendored with only the icons used in `static/vendor/tabler-icons/` (its README gives the
   version and how to add one: copy the SVG, add its name to `icons.js`). `icon('eye')` returns
