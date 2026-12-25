@@ -599,3 +599,59 @@ def test_a_wide_window_gets_its_views_back(page, app, size):
     page.locator("#mpOrClose").tap()
     page.locator("[data-tab=photos]").tap()
     expect(page.locator("#fvSeg .on")).to_have_text("Subject")  # Compare is the wide layout's
+
+
+# ---------------------------------------------------------------- pull down to reload
+def reloads(page, do):
+    """Did the page load again after `do()`?"""
+    page.evaluate("window.sameLoad = true")
+    do()
+    page.wait_for_timeout(400)
+    page.wait_for_load_state()
+    return not page.evaluate("window.sameLoad === true")
+
+
+def test_pulling_down_reloads_and_stays_on_the_same_screen(page, app):
+    progress(page, tab="progress")
+    f = Fingers(page)
+    bar, view = middle(page, "#mpTitle"), middle(page, "#mpProgress")
+    assert not reloads(page, lambda: f.gesture((bar, (bar[0], bar[1] + 60)))), "too short"
+    assert page.locator(".mp-pull.ready").count() == 0
+    f.down(0, view)
+    for k in range(1, 7):
+        f.move({0: (view[0], view[1] + 20 * k)})
+    expect(page.locator(".mp-pull.ready")).to_be_visible()
+    stays_put(page)
+    bars_put(page, "#mpTabs")
+    f.move({0: (view[0], view[1] + 20)})  # back up: changed your mind
+    assert not reloads(page, lambda: f.up(0))
+    assert reloads(page, lambda: f.gesture((view, (view[0], view[1] + 130))))
+    expect(page.locator("#mpTitle")).to_have_text(SCAN)
+    expect(page.locator("[data-tab=progress][aria-current]")).to_be_visible()
+    for tab in ("3d", "photos"):  # there, from the top bar
+        page.locator(f"[data-tab='{tab}']").tap()
+        assert reloads(page, lambda: f.gesture((bar, (bar[0], bar[1] + 130)))), tab
+        expect(page.locator(f"[data-tab='{tab}'][aria-current]")).to_be_visible()
+
+
+def test_what_is_not_a_pull_does_not_reload(page, app):
+    f = in_3d(page)
+    down = lambda at: (at, (at[0], at[1] + 130))  # noqa: E731
+    view = middle(page, "#view canvas")
+    assert not reloads(page, lambda: f.gesture(down((view[0], view[1] - 60)))), "turning the model"
+    bar = middle(page, "#mpTitle")
+    assert not reloads(page, lambda: f.gesture((bar, (bar[0] + 90, bar[1] + 100)))), "sideways"
+    assert not reloads(page, lambda: f.gesture(down((bar[0] - 40, bar[1])), down((bar[0] + 40, bar[1])))), "two fingers"
+    page.locator("[data-tab=photos]").tap()
+    assert not reloads(page, lambda: f.gesture(down(middle(page, "#fvCanvas")))), "a photo"
+    page.locator("#mpMenu").tap()
+    expect(page.locator(".mp-sheet")).to_be_visible()
+    assert not reloads(page, lambda: f.gesture(down(middle(page, ".mp-sheet-in")))), "a menu"
+    page.goto("/help")
+    expect(page.locator(".mp-bar")).to_be_visible()  # its scripts have run
+    text = middle(page, "#page")
+    page.locator("#page").evaluate("(e) => { e.scrollTop = 900; }")
+    assert not reloads(page, lambda: f.gesture(down(text))), "scrolling back up"
+    page.goto("/about")  # at its top
+    expect(page.locator(".mp-bar")).to_be_visible()
+    assert reloads(page, lambda: f.gesture(down((text[0], text[1] - 100)))), "a page at its top"

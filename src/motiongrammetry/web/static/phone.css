@@ -36,6 +36,16 @@ header.topbar > :not(.mp-bar) { display: none !important; }
 .mp-ic { display: grid; place-items: center; flex: none; width: 48px; height: 48px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text); font-size: 24px; }
 .mp-ic:active { background: var(--panel2); }
 
+/* pulling down to reload (phone.js): a ring that comes out from under the top bar, blue once letting go reloads */
+.mp-pull { --pull: 0; position: fixed; z-index: 70; top: calc(var(--mp-top) + var(--mp-t)); left: 50%; width: 40px; height: 40px; margin-left: -20px; box-sizing: border-box;
+  border-radius: 50%; background: var(--panel2); box-shadow: 0 2px 10px rgba(0,0,0,.5); pointer-events: none; opacity: min(1, calc(var(--pull) * 2));
+  transform: translateY(calc(var(--pull) * 64px - 48px)); transition: transform .2s, opacity .2s; }
+.mp-pull.drag { transition: none; }
+.mp-pull::before { content: ""; position: absolute; inset: 9px; border: 3px solid var(--muted); border-top-color: transparent; border-radius: 50%; transform: rotate(calc(var(--pull) * 300deg)); }
+.mp-pull.ready::before { border-color: var(--accent); border-top-color: transparent; }
+.mp-pull.go::before { animation: mp-spin .8s infinite linear; }
+@keyframes mp-spin { to { transform: rotate(675deg); } }
+
 /* ---- buttons, bars, notes, folds ---- */
 .mp-big { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 52px; margin: 0; padding: 8px 16px; box-sizing: border-box;
   border: 0; border-radius: 14px; background: var(--panel2); color: var(--text); font: inherit; font-size: 16px; font-weight: 650; text-align: center; text-decoration: none; cursor: pointer; }
