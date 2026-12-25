@@ -5,6 +5,7 @@ and zooming photos, the path's map, the hints, and that the page itself stays pu
 import json
 import math
 import os
+import re
 import shutil
 import time
 
@@ -330,11 +331,15 @@ def test_hundreds_of_photos_load_only_the_thumbnails_near_the_screen(page, app):
 
 
 # ---------------------------------------------------------------- the camera path
-def test_the_path_s_map_moves_zooms_and_opens_the_camera_you_tap(page, app):
+def broken_path(app):
     ws = Workspace(app.root / SCAN)
     broken = {"ok": False, "checked": True, "collapsed": False, "jumps": [{"from": 3, "to": 4, "ratio": 711.8}], "jump_count": 1, "far": [], "far_count": 0}
     ws.record("sfm", {**ws.load_manifest().get("sfm", {}), "frames": N, "registered": N, "camera_path": broken})
     ws.record_diagnostics("sfm", [d.as_dict() for d in checks.camera_path_diags(broken)])
+
+
+def test_the_path_s_map_moves_zooms_and_opens_the_camera_you_tap(page, app):
+    broken_path(app)
     progress(page)
     page.locator("#mpAll > summary").tap()
     page.locator("[data-unfold=sfm]").tap()
@@ -365,6 +370,139 @@ def test_the_path_s_map_moves_zooms_and_opens_the_camera_you_tap(page, app):
     expect(page.locator("#pathView")).to_be_hidden()
     expect(page.locator("[data-tab=photos]")).to_have_attribute("aria-current", "")
     expect(page.locator("#fvPos")).to_have_text(f"8 / {N}")
+
+
+# ---------------------------------------------------------------- the page itself never zooms
+def bars_put(page, bar=None):
+    """The page is not zoomed, and the bars are whole on the screen."""
+    page.wait_for_timeout(120)  # a zoom would show
+    stays_put(page)
+    for b in [".mp-bar", *([bar] if bar else [])]:
+        r = page.locator(b).bounding_box()
+        assert r["x"] >= 0 and r["y"] >= 0 and r["y"] + r["height"] <= page.evaluate("innerHeight"), b
+
+
+def test_only_the_model_the_photo_and_the_map_zoom_never_the_page(page, app):
+    broken_path(app)
+    f = Fingers(page)
+
+    def tried(where, bar=None, taps=True):
+        """Pinch open and double-tap on `where`, then pinch with one finger there and one on each bar."""
+        x, y = middle(page, where)
+        f.pinch(x, y, 40, 180)
+        bars_put(page, bar)
+        for _ in range(2 if taps else 0):
+            f.gesture(((x, y), (x, y)), steps=0)
+        bars_put(page, bar)
+        for other in [".mp-bar h1", *([bar] if bar else [])]:
+            ox, oy = middle(page, other)
+            if abs(oy - y) > 60:
+                away = 40 if oy < y else -40
+                f.gesture(((x, y), (x, y + away)), ((ox, oy), (ox, oy - away / 4)))
+                bars_put(page, bar)
+
+    page.goto("/")
+    expect(page.locator(f"#mpCards [data-open={SCAN}]")).to_be_visible()
+    tried(".mp-bar h1", "#mpNewBtn")
+    tried("#mpHome .mp-scroll", "#mpNewBtn")
+    page.locator("#mpNewBtn").tap()
+    tried("#mpNew .mp-scroll h2, #mpNew .mp-scroll", "#mpNew .mp-foot")
+    page.go_back()
+
+    progress(page)
+    tried("#mpProgress h2", "#mpTabs")
+    f.pinch(*middle(page, "#mpTabs"), 60, 200)
+    bars_put(page, "#mpTabs")
+    page.locator("#mpMenu").tap()
+    expect(page.locator(".mp-sheet")).to_be_visible()
+    tried(".mp-sheet-in", taps=False)  # a tap there chooses
+    page.locator(".mp-sheet .mp-item", has_text="Export").tap()
+    expect(page.locator(".ex-win")).to_be_visible()
+    page.locator(".ex-win").evaluate("(w) => Promise.all(w.getAnimations().map((a) => a.finished))")
+    tried(".ex-head")
+    page.locator(".ex-x").tap()
+
+    page.locator("[data-tab='3d']").tap()
+    expect(page.locator("#loading")).to_be_hidden()
+    before = look(page)["far"]
+    f.pinch(*middle(page, "#view canvas"), 80, 160)
+    assert look(page)["far"] < 0.8 * before  # the model does
+    tried("#view canvas", "#mpTabs")
+    page.locator("#mpGrab").tap()
+    tried("#mpPanelIn", "#mpTabs", taps=False)
+
+    page.locator("[data-tab=photos]").tap()
+    page.wait_for_function(f"({BOX})()")
+    before = page.evaluate(BOX)
+    f.pinch(*middle(page, "#fvCanvas"), 80, 140)
+    frames_drawn(page)
+    after = page.evaluate(BOX)
+    assert after[2] - after[0] > 1.3 * (before[2] - before[0])  # so does the photo
+    tried("#fvCanvas", "#mpTabs")
+    tried("#strip", "#mpTabs", taps=False)
+    tried("#fvSeg", "#mpTabs", taps=False)
+
+    page.locator("[data-tab=progress]").tap()
+    page.locator("#mpAll > summary").tap()
+    page.locator("[data-unfold=sfm]").tap()
+    page.locator("[data-viewpath]").first.tap()
+    page.locator(".cpv-win").evaluate("(w) => Promise.all(w.getAnimations().map((a) => a.finished))")
+    spread = lambda: page.locator("#cpvMap .cpv-cam").evaluate_all("(d) => Math.abs(d[0].getAttribute('cx') - d[6].getAttribute('cx')) + Math.abs(d[0].getAttribute('cy') - d[6].getAttribute('cy'))")  # noqa: E731
+    before = spread()
+    f.pinch(*middle(page, "#cpvMap"), 80, 160)
+    assert spread() > 1.5 * before  # and the map
+    tried("#cpvMap")
+    tried(".cpv-head")
+
+    for path in ("/help", "/about", f"/edit#{SCAN}"):
+        page.goto(path)
+        expect(page.locator(".mp-bar")).to_be_visible()
+        tried(".page h1, .mp-note h2")
+
+
+GUARDS = {"css": ("html, body { touch-action: pan-x pan-y; }", ""),
+          "touches": ("for (const type of ['touchstart', 'gesturestart'])", "for (const type of [])"),
+          "limit": ("', maximum-scale=1, user-scalable=no'", "''")}
+
+
+def without(page, *guards):
+    """Serve the page without some of what keeps it from zooming."""
+    def serve(route):
+        got = route.fetch()
+        text = got.text()
+        for g in guards:
+            text = text.replace(*GUARDS[g])
+        route.fulfill(response=got, body=text)
+    for g in guards:
+        assert any(GUARDS[g][0] in page.request.get(f).text() for f in ("/phone.css", "/phone.js")), g
+    page.route(PHONE_FILES, serve)
+
+
+PHONE_FILES = re.compile(r"/phone\.(css|js)$")
+
+
+def test_a_browser_that_ignores_the_page_s_limits_still_does_not_zoom_it(page, app):
+    """Chrome's "Force enable zoom" ignores the viewport's limit and lets a pinch through touch-action."""
+    without(page, "css", "limit")
+    page.goto("/")
+    expect(page.locator(f"#mpCards [data-open={SCAN}]")).to_be_visible()
+    Fingers(page).pinch(*middle(page, "#mpHome .mp-scroll"), 80, 260)
+    bars_put(page, "#mpNewBtn")
+
+
+def test_a_page_the_browser_opens_zoomed_comes_back_to_its_size(page, app):
+    without(page, *GUARDS)
+    page.goto("/")
+    expect(page.locator(f"#mpCards [data-open={SCAN}]")).to_be_visible()
+    Fingers(page).pinch(*middle(page, "#mpHome .mp-scroll"), 80, 260)
+    page.wait_for_function("() => visualViewport.scale > 1.5")  # as it was before
+    page.reload()
+    page.wait_for_timeout(300)
+    assert page.evaluate("visualViewport.scale") > 1.5  # the browser keeps it
+    page.unroute(PHONE_FILES)
+    page.reload()
+    page.wait_for_function("() => visualViewport.scale === 1")
+    bars_put(page, "#mpNewBtn")
 
 
 # ---------------------------------------------------------------- hints, turning the phone, a wide window

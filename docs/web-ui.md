@@ -45,7 +45,9 @@ mg ui --allow-host my-pc.example.ts.net   # also opened as that name (repeatable
   photos on each side of the current one are loaded ahead for the swipe. `touch(el, …)` tells one finger, two,
   and a tap apart, for these and for the camera path's map: a finger that moved 8 px, or a second one, is
   never a tap. `touchHint` shows each view's line once per browser (`mg.touch.hints`). The page itself stays
-  put: the views say `touch-action: none`.
+  put: the views say `touch-action: none`, and everywhere else a finger can only scroll (`pan-x pan-y`), so
+  a pinch or a double tap never zooms the page. `phone.js` does the same for browsers told to zoom anyway,
+  and limits the viewport's scale, which brings back a page that opens zoomed.
 - **On the home screen** (`static/app.webmanifest`, `static/app-*.png`): every page links the manifest, so a
   phone's browser can install the app and open it without its own bars (`display: standalone`). There is no
   service worker: Chrome asks for none, and the app is of no use without the computer. On a phone the page's
