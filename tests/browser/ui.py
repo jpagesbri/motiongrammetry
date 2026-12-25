@@ -96,3 +96,40 @@ def click_on_view(page: Page, *, modifiers: list[str] | None = None, fx: float =
     page.mouse.up()
     for m in modifiers or []:
         page.keyboard.up(m)
+
+
+class Fingers:
+    """Real touches (Chromium's own input, so the page gets pointer and touch events as from a screen):
+    `down`, `move` and `up` by finger, or a whole gesture."""
+
+    def __init__(self, page: Page):
+        self.cdp, self.at = page.context.new_cdp_session(page), {}
+
+    def _send(self, kind: str) -> None:
+        points = [{"id": i, "x": x, "y": y} for i, (x, y) in self.at.items()]
+        self.cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+
+    def down(self, finger: int, at) -> None:
+        self.at[finger] = at
+        self._send("touchStart")
+
+    def move(self, at: dict) -> None:
+        self.at.update(at)
+        self._send("touchMove")
+
+    def up(self, finger: int) -> None:
+        del self.at[finger]
+        self._send("touchEnd")
+
+    def gesture(self, *paths, steps: int = 6) -> None:
+        """One finger per path (from, to): all go down, move together and come up."""
+        for i, (a, _) in enumerate(paths):
+            self.down(i, a)
+        for k in range(1, steps + 1):
+            self.move({i: tuple(p + (q - p) * k / steps for p, q in zip(a, b)) for i, (a, b) in enumerate(paths)})
+        for i in reversed(range(len(paths))):
+            self.up(i)
+
+    def pinch(self, x: float, y: float, d0: float, d1: float) -> None:
+        """Two fingers about (x, y), from d0 to d1 px apart."""
+        self.gesture(((x - d0 / 2, y), (x - d1 / 2, y)), ((x + d0 / 2, y), (x + d1 / 2, y)))

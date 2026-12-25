@@ -127,6 +127,7 @@ body .cpv-legend > span:last-child { display: none; }  /* mouse and keys */
 body .cpv-head .cpv-say { order: 6; margin: 0; width: 100%; font-size: 14px; }
 body .cpv-btn { margin-left: auto; min-height: 44px; border-radius: 12px; }
 body .cpv-map, body .cpv-strip { touch-action: none; }
+.cpv-body .mp-hint { position: absolute; inset: 0 0 auto; grid-area: auto; max-width: calc(100% - 32px); }
 
 /* ---- the Scan page: one screen at a time ---- */
 .app { height: 100vh; height: 100dvh; grid-template-rows: calc(var(--mp-top) + var(--mp-t)) minmax(0, 1fr); overflow: hidden; }
@@ -256,45 +257,68 @@ body .cpv-map, body .cpv-strip { touch-action: none; }
 pre.log { font-size: 12px; }
 .history div { grid-template-columns: 88px 60px minmax(0, 1fr) 44px; align-items: center; min-height: 44px; font-size: 13px; }
 
-/* 3D: the whole space between the bars; the layers fold behind a button */
+/* 3D: the whole space between the bars, with one line at the bottom that opens on the layers and the look */
 .pv3d, .pv3d.side { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); grid-template-areas: "view"; }
 .pv3d.side { grid-template-rows: minmax(0, 1fr) minmax(0, 45%); grid-template-areas: "view" "side"; }
 .pvside { border: 0; }
+.pvside section { padding: 0 16px 16px; }
+.mp-orhead { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; margin-right: -12px; background: var(--panel); font-size: 17px; }
+.orient h2 { font-size: 13px; }
 .film { display: none; }  /* the keyframes are in Photos */
 .view { min-height: 0; }
-.stats, .pghint[data-hint^=pv] { display: none; }
-.overlay { left: calc(12px + var(--mp-l)); top: 12px; bottom: 12px; align-items: flex-start; }
-.mp-layers { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px 0 12px; border: 0; border-radius: 22px; background: rgba(31,37,48,.92); color: var(--text); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
-.mp-layers .icon { width: 22px; height: 22px; }
-.mp-layers[aria-expanded=true] { background: #3a4557; }
-.layers:not(.open) { display: none; }
-.vs-box { width: 264px; min-height: 0; overflow: auto; border-radius: 14px; font-size: 15px; }
-.layers h2 { display: none; }
-.layers label, .vopts label, .vopts-tog { min-height: 44px; margin: 0; font-size: 15px; }
-.layers .count, .layers .old-top, .vopts .val, #holesInfo { font-size: 13px; }
-.vopts-body { padding-left: 0; } #holesInfo { margin-left: 0; }
-.disp-row { flex-wrap: wrap; }
-.sph { width: 44px; height: 44px; } .sph img { width: 32px; height: 32px; }
-.ibtn.btn { width: 44px; height: 44px; border: 0; border-radius: 12px; font-size: 24px; }
+.stats, .pghint[data-hint^=pv], .overlay { display: none; }
+.view, .fv-stage, .mp-grab { touch-action: none; }
+.mp-panel { grid-area: view; align-self: end; z-index: 4; min-height: 0; max-height: 100%; overflow: auto; box-sizing: border-box; padding: 0 calc(16px + var(--mp-r)) 0 calc(16px + var(--mp-l));
+  border-radius: 20px 20px 0 0; background: var(--panel); box-shadow: 0 -8px 30px rgba(0,0,0,.5); }
+.pv3d.side .mp-panel { display: none; }
+.mp-grab { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 56px; padding: 12px 0 2px; border: 0; background: var(--panel); color: var(--text); font: inherit; font-size: 17px; text-align: left; cursor: pointer; }
+.mp-grab::before { content: ""; position: absolute; left: 50%; top: 8px; width: 44px; height: 5px; margin-left: -22px; border-radius: 3px; background: #56627a; }
+.mp-old-ico, #mpLayers .icon, #mpOld { color: var(--warn); }
+.mp-old-ico { display: inline-flex; font-size: 20px; }
+#mpPanelIn { padding-bottom: 8px; }
+#mpLayers button { display: inline-flex; align-items: center; gap: 6px; }
+#mpLayers button[aria-pressed=true] .icon { color: inherit; }
+#mpOld { margin: 10px 0 0; font-size: 14px; }
+.mp-panel .mp-row { margin: 8px 0 4px; }
+#mpLook, #fvSeg { display: flex; } #mpLook button, #fvSeg button { flex: 1; }
+.seg button:disabled { opacity: .5; }
+.vopts { margin-top: 10px; border: 0; padding: 0; }
+.vopts label, .vopts-tog { min-height: 48px; margin: 0; font-size: 16px; color: var(--text); }
+.vopts .val, #holesInfo { font-size: 14px; }
+.vopts-body { padding-left: 0; } .vopts label { gap: 10px; } #holesInfo { margin: 0; }
+.vopts label[data-note] { flex-direction: row-reverse; justify-content: space-between; }
+.mp-panel .mp-item { font-size: 16px; min-height: 48px; }
 .view .vcube { left: auto; right: calc(12px + var(--mp-r)); top: 12px; bottom: auto; }
 .view .vcube canvas { display: none; }
 .view .vcube .vbtns { flex-direction: column-reverse; align-items: flex-end; margin: 0; }
 .view .vcube button, .view .vcube .vproj { width: 48px; height: 48px; border: 0; border-radius: 50%; padding: 0; background: rgba(31,37,48,.92); }
 .view .vcube button svg { width: 22px; height: 22px; }
-.loading { right: auto; left: 50%; top: auto; bottom: 14px; transform: translateX(-50%); white-space: nowrap; font-size: 14px; padding: 8px 16px; border-radius: 18px; }
+.loading { right: auto; left: 50%; top: auto; bottom: 70px; transform: translateX(-50%); white-space: nowrap; font-size: 14px; padding: 8px 16px; border-radius: 18px; }
+.mp-hint { grid-area: view; place-self: start center; z-index: 3; width: max-content; max-width: calc(100% - 144px); margin-top: 14px; padding: 8px 16px; box-sizing: border-box;
+  border-radius: 18px; background: rgba(0,0,0,.75); color: var(--text); font-size: 14px; text-align: center; pointer-events: none; }
 .mp-none { display: none !important; }
 .mp-empty { flex: 1; display: grid; place-content: center; padding: 30px; text-align: center; }
-/* Photos: the picture first, its controls under it */
-.fv-stage { order: 1; } .fv-info { order: 2; } .fv-track { order: 3; } .fv-bar { order: 4; }
-.fv-stage canvas, .fv-track canvas { touch-action: none; }
-.fv-info { flex-wrap: nowrap; overflow: auto; padding: 6px 16px; font-size: 13px; white-space: nowrap; }
-.fv-track { padding: 4px 16px; border: 0; background: none; } .fv-track canvas { height: 44px; }
-.fv-bar { justify-content: space-between; border: 0; padding: 4px 12px 10px; }
-.fv-bar { gap: 8px; } .fv-bar #fvPos { min-width: 0; } #fvFilter button { padding: 0 10px; }
-.fv-bar .btn { min-width: 48px; min-height: 48px; border: 0; border-radius: 12px; font-size: 20px; }
-.fv-bar #fvCam { width: 100%; font-size: 15px; }
-#fvSeg { order: -1; display: flex; width: 100%; overflow: auto; } #fvSeg button { flex: 1 0 auto; padding: 0 6px; font-size: 14px; white-space: nowrap; }
-.fv-info .mgsb-track, #fvSeg .mgsb-track { display: none; }
+/* Photos: the picture, with two buttons over its top; under it which one it is, how it shows, and the strip */
+.pvframes { display: grid; grid-template: "pic pic" minmax(0, 1fr) "pos seg" auto "film film" auto / auto minmax(0, 1fr); }
+.fv-bar { display: contents; }
+.fv-stage { grid-area: pic; } .fv-stage canvas { cursor: default; }
+.fv-track, #fvPrev, #fvNext, #fvSeg [data-fv=compare], #fvSeg [data-fv=side] { display: none; }
+#fvFilter, #fvCam { grid-area: pic; z-index: 2; align-self: start; margin: 10px; }
+#fvFilter { justify-self: start; margin-left: calc(12px + var(--mp-l)); background: rgba(31,37,48,.92); } #fvFilter button { padding: 0 12px; }
+#fvCam { justify-self: end; margin-right: calc(12px + var(--mp-r)); min-height: 50px; padding: 0 14px; border: 0; border-radius: 12px; background: rgba(31,37,48,.92); font-size: 15px; }
+#fvPos { grid-area: pos; align-self: center; min-width: 0; padding-left: calc(16px + var(--mp-l)); font: inherit; font-size: 15px; white-space: nowrap; }
+#fvSeg { grid-area: seg; justify-self: end; width: min(100% - 28px, 260px); margin: 8px calc(16px + var(--mp-r)) 0 12px; }
+.fv-info { grid-area: pic; align-self: end; z-index: 1; min-height: 0; padding: 10px 12px; font-size: 14px; pointer-events: none; }  /* only what is wrong with it */
+.fv-info > :not(.bad):not(.warn):not(.none):not(.muted) { display: none; }
+.fv-info > * { padding: 5px 12px; border-radius: 16px; background: rgba(0,0,0,.75); }
+#pvFrames .mp-hint { grid-area: pic; margin-top: 74px; max-width: calc(100% - 32px); }
+#pvFrames .strip { grid-area: film; align-items: flex-start; padding: 8px calc(16px + var(--mp-r)) 10px calc(16px + var(--mp-l)); touch-action: pan-x; }
+#pvFrames .thumb { width: 52px; height: 68px; box-sizing: border-box; border-radius: 8px; opacity: .65; }
+#pvFrames .thumb img { width: 100%; object-fit: cover; } #pvFrames .thumb span { display: none; }
+#pvFrames .thumb.sel { opacity: 1; border-color: var(--accent); }
+#pvFrames .thumb.flag::after { content: ""; position: absolute; right: 4px; top: 4px; width: 10px; height: 10px; border-radius: 50%; background: var(--warn); box-shadow: 0 0 0 2px rgba(0,0,0,.6); }
+#pvFrames .thumb.bad::after { background: var(--bad); }
+.fv-info .mgsb-track, #pvFrames .strip .mgsb-track { display: none; }
 .toast { left: 12px; right: 12px; bottom: calc(var(--mp-tabs) + var(--mp-b) + 12px); max-width: none; font-size: 15px; overflow-wrap: anywhere; }
 .toast span { flex: 1; min-width: 0; } .toast a { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; }
 
@@ -329,6 +353,10 @@ body.paged main { padding: 12px calc(16px + var(--mp-r)) calc(40px + var(--mp-b)
   .sc-win, .ex-win, .ex-win.small, .ph-win, body .cpv-win, .modal > .win, .modal > .win.small, .mp-sheet-in { max-height: calc(100dvh - 8px); }
   .ex-win:not(.small), body .cpv-win { height: calc(100dvh - 8px); }
   .pv3d.side { grid-template-columns: minmax(0, 1fr) 300px; grid-template-rows: minmax(0, 1fr); grid-template-areas: "view side"; }
-  .fv-info { display: none; } .fv-track { padding: 0 16px; } .fv-track canvas { height: 24px; }
-  .fv-bar { flex-wrap: nowrap; overflow: auto; padding: 2px 12px; } #fvSeg { width: auto; order: 0; flex: none; overflow: visible; } .fv-bar #fvCam { width: auto; white-space: nowrap; }
+  .mp-panel { justify-self: start; width: min(380px, 60%); border-radius: 0 20px 0 0; }
+  .mp-grab { min-height: 48px; }
+  .loading { left: auto; right: 14px; bottom: 14px; transform: none; }
+  .pvframes { grid-template: "pic pos" auto "pic seg" auto "pic film" minmax(0, 1fr) / minmax(0, 1fr) 264px; }
+  #fvPos { padding: 10px 12px 0; text-align: left; } #fvSeg { width: auto; justify-self: stretch; }
+  #pvFrames .strip { flex-wrap: wrap; align-content: flex-start; padding-left: 12px; overflow: hidden auto; touch-action: pan-y; }
 }

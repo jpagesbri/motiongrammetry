@@ -15,8 +15,13 @@
 //   import { openPathView, flagIcon, pathBreaks } from '/camerapath.js';
 //   openPathView({ path, frames, cams, toScene, thumb, onPick });
 //
+// By touch: a finger moves the map, two zoom it, a tap opens the camera under it, or says what a red jump is.
+//
 // path: the manifest's sfm.camera_path; frames: the keyframe names in order; cams: the scene's cameras
 // ({name, center}); toScene: raw SfM point -> [x, y, z] (Y up); thumb: name -> image URL; onPick(k).
+
+import { phone } from '/phone.js';
+import { touch, touchHint, endHint } from '/touch.js';
 
 const C = { ok: 'var(--ok)', bad: 'var(--bad)', warn: 'var(--warn)', muted: 'var(--muted)', text: 'var(--text)', bg: 'var(--panel2)', line: 'var(--line)', accent: 'var(--accent)' };
 const r1 = (v) => Math.round(v * 10) / 10;
@@ -134,10 +139,19 @@ function ensureModal() {
   const map = modal.querySelector('#cpvMap'), strip = modal.querySelector('#cpvStrip');
   map.addEventListener('wheel', (e) => {
     e.preventDefault();
-    const r = map.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, v = S.view;
-    const f = Math.exp(-e.deltaY * 0.0015), s = Math.max(0.5, Math.min(40, v.s * f)), k = s / v.s;
-    v.tx = mx - (mx - v.tx) * k; v.ty = my - (my - v.ty) * k; v.s = s; draw();
+    const r = map.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+    zoomAt(mx, my, Math.exp(-e.deltaY * 0.0015)); draw();
   }, { passive: false });
+  const moveBy = (dx, dy) => { clearHover(); S.view.tx += dx; S.view.ty += dy; };
+  touch(map, {
+    when: (e) => e.pointerType === 'touch',
+    one(dx, dy) { moveBy(dx, dy); draw(); },
+    two(dx, dy, k, x, y) { moveBy(dx, dy); zoomAt(x, y, k); draw(); },
+    tap(e) {
+      const r = map.getBoundingClientRect(), i = camNear(e.clientX - r.left, e.clientY - r.top), j = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-jump]');
+      if (i >= 0) open(i); else if (j) hoverJump(+j.dataset.jump, e); else clearHover();
+    },
+  });
   let drag = null;
   map.addEventListener('mousedown', (e) => { drag = { x: e.clientX, y: e.clientY, tx: S.view.tx, ty: S.view.ty, moved: false }; map.classList.add('drag'); });
   addEventListener('mousemove', (e) => {
@@ -154,7 +168,7 @@ function ensureModal() {
   map.addEventListener('mouseout', (e) => { if (e.target.closest('[data-k], [data-jump]')) clearHover(); });
   map.addEventListener('click', (e) => {
     const t = e.target.closest('[data-k]');
-    if (t && !(drag && drag.moved) && S.onPick) { const k = S.m.pts[+t.dataset.k].k; closePathView(); S.onPick(k); }
+    if (t && !(drag && drag.moved)) open(+t.dataset.k);
   });
   strip.addEventListener('mousemove', (e) => {
     const t = e.target.closest('[data-break]');
@@ -164,6 +178,17 @@ function ensureModal() {
   });
   strip.addEventListener('mouseleave', clearHover);
   new ResizeObserver(() => { if (!modal.hidden) draw(); }).observe(modal.querySelector('#cpvBody'));
+}
+
+function open(i) { if (S.onPick) { const k = S.m.pts[i].k; closePathView(); S.onPick(k); } }
+function zoomAt(x, y, f) {
+  const v = S.view, s = Math.max(0.5, Math.min(40, v.s * f)), k = s / v.s;
+  v.tx = x - (x - v.tx) * k; v.ty = y - (y - v.ty) * k; v.s = s;
+}
+function camNear(x, y) {  // the camera nearest to a finger, or -1
+  let best = -1, near = 24;
+  S.P.forEach((p, i) => { const d = Math.hypot(p.x - x, p.y - y); if (d < near) { near = d; best = i; } });
+  return best;
 }
 
 function nearest(k) {
@@ -283,7 +308,7 @@ function tip(html, x, y) {
 function camTip(i, x, y) {
   const p = S.m.pts[i];
   const same = S.m.collapsed && p.group.ks.length > 1 ? `<div class="cpv-hint">keyframes here: ${p.group.ks.slice(0, 8).join(', ')}${p.group.ks.length > 8 ? '…' : ''}</div>` : '';
-  tip(`<img src="${esc(S.thumb(p.name))}" alt=""><b>Keyframe ${p.k}</b><div class="st ${p.bad}">${esc(p.status)}</div>${same}<div class="cpv-hint">click: open in Frames</div>`, x, y);
+  tip(`<img src="${esc(S.thumb(p.name))}" alt=""><b>Keyframe ${p.k}</b><div class="st ${p.bad}">${esc(p.status)}</div>${same}<div class="cpv-hint">${phone.on ? 'tap it on the map to open it' : 'click: open in Frames'}</div>`, x, y);
   modal.querySelector('#cpvSay').textContent = `Keyframe ${p.k}: ${p.status}`;
 }
 
@@ -326,13 +351,14 @@ export function openPathView({ path, frames = [], cams = [], toScene = (c) => c,
   modal.hidden = false;
   modal.querySelector('#cpvTip').hidden = true; modal.querySelector('#cpvSay').textContent = '';
   draw();
+  if (phone.on) touchHint(modal.querySelector('#cpvBody'), 'path', 'Pinch to zoom · tap a camera for its photo');
   modal.querySelector('#cpvMap').focus({ preventScroll: true });
   modal.querySelector('#cpvMap').addEventListener('mousemove', () => { S.kbd = false; }, { once: true });
 }
 
 export function closePathView() {
   if (!modal || modal.hidden) return;
-  modal.hidden = true;
+  modal.hidden = true; endHint('path');
   opener?.focus?.({ preventScroll: true }); opener = null;
   if (modal.contains(document.activeElement)) document.activeElement.blur();
 }
