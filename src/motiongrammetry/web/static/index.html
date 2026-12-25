@@ -624,8 +624,9 @@ async function loadPoints(kind) {
   return [new THREE.Points(g, pointMaterial()), fmt(n)];
 }
 async function loadMesh(kind) {
-  const url = `/api/workspaces/${current}/mesh/${kind}.glb?v=${lastVersion}`;
-  const gltf = await new GLTFLoader().loadAsync(url);
+  // One URL per layer: the browser keeps the model and only asks whether it changed (ETag). Fetched here and
+  // not by three.js's loader, which hands a load of a URL still on its way (the model as it was) to the next.
+  const gltf = await new GLTFLoader().parseAsync(await api(`/api/workspaces/${current}/mesh/${kind}.glb`), '');
   let tris = 0;
   gltf.scene.traverse((o) => {
     if (!o.isMesh) return;

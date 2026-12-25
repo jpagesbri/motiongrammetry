@@ -507,7 +507,12 @@ function fit2d() {
 
 // ---------------------------------------------------------------- loading
 const gltf = new GLTFLoader();
-const loadGLB = (url) => new Promise((ok, bad) => gltf.load(url, ok, undefined, bad));
+// Always the same URL for a model: the browser keeps it and only asks whether it changed (ETag).
+async function loadGLB(kind) {
+  const r = await fetch(`/api/workspaces/${ws}/mesh/${kind}.glb`);
+  if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || r.statusText);
+  return gltf.parseAsync(await r.arrayBuffer(), '');
+}
 
 let scans = [];
 async function loadWorkspaces() {  // no scan in the URL: the first one (the most recently changed)
@@ -639,7 +644,7 @@ function glbGeometry(g) {
   return parts.length === 1 ? parts[0] : mergeGeometries(parts);
 }
 async function loadSculpt() {
-  const geo = glbGeometry(await loadGLB(`/api/workspaces/${ws}/mesh/${wsState.custom?.mesh ? 'custom_clean' : 'clean'}.glb?t=${Date.now()}`));
+  const geo = glbGeometry(await loadGLB(wsState.custom?.mesh ? 'custom_clean' : 'clean'));
   const nv = geo.attributes.position.count;
   // Colours stay as bytes for saving; the display uses the same attribute.
   const c = geo.attributes.color, col8 = new Uint8Array(nv * 3).fill(255);  // no colours: white, as before
@@ -1214,7 +1219,7 @@ async function meshOp(kind, params, label) {
 const ghost = { mesh: null, loading: null, dabs: [], dabMesh: null };
 async function showGhost(on) {
   if (on && !ghost.mesh) {
-    ghost.loading ||= loadGLB(`/api/workspaces/${ws}/mesh/raw.glb?t=${Date.now()}`).then((g) => {
+    ghost.loading ||= loadGLB('raw').then((g) => {
       g.scene.updateMatrixWorld(true);
       const parts = [];
       g.scene.traverse((o) => { if (o.isMesh) { const geo = o.geometry.clone(); geo.applyMatrix4(o.matrixWorld); parts.push(geo); } });
@@ -1740,7 +1745,7 @@ const maskMat = new THREE.ShaderMaterial({ side: THREE.DoubleSide, depthTest: fa
 
 async function loadPaint() {
   P.from = wsState.custom?.texture ? 'custom' : 'pipeline';
-  const g = await loadGLB(`/api/workspaces/${ws}/mesh/${P.from === 'custom' ? 'custom_textured' : 'textured'}.glb?t=${Date.now()}`);
+  const g = await loadGLB(P.from === 'custom' ? 'custom_textured' : 'textured');
   g.scene.updateMatrixWorld(true);
   const byMap = new Map();
   g.scene.traverse((o) => {

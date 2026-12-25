@@ -1434,3 +1434,32 @@ def test_ui_takes_allowed_hosts_from_flags_and_environment(monkeypatch, tmp_path
             make_handler(App(tmp_path), [bad])
 
 
+# ---------------------------------------------------------------- models are not sent again unchanged
+def test_models_and_points_are_sent_again_only_when_changed(server):
+    import trimesh
+
+    base, app = server
+    ws = _sfm_workspace(app.root, "m")
+    _orbit_reconstruction().write(ws.sparse)
+    ws.mesh.mkdir()
+    trimesh.creation.box().export(str(ws.mesh / "mesh_clean.ply"))
+    for path in ("/api/workspaces/m/mesh/clean.glb", "/api/workspaces/m/points/sparse"):
+        status, headers, _ = _raw_get(base, path)
+        tag = headers["ETag"]
+        assert status == 200 and tag and headers["Cache-Control"] == "no-cache"
+        for sent in (tag, "W/" + tag, '"x", ' + tag):
+            assert _raw_get(base, path, sent)[::2] == (304, b"")
+    clean = "/api/workspaces/m/mesh/clean.glb"
+    tag = _raw_get(base, clean)[1]["ETag"]
+    trimesh.creation.box((1, 1, 2)).export(str(ws.mesh / "mesh_clean.ply"))  # the same size in bytes
+    status, headers, data = _raw_get(base, clean, tag)
+    assert status == 200 and data and headers["ETag"] != tag
+
+
+def _raw_get(base, path, etag=None):
+    c = http.client.HTTPConnection(base.removeprefix("http://"), timeout=30)
+    c.request("GET", path, headers={"If-None-Match": etag} if etag else {})
+    r = c.getresponse()
+    out = r.status, r.headers, r.read()
+    c.close()
+    return out
