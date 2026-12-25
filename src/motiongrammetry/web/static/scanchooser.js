@@ -2,9 +2,12 @@
 // scans with a thumbnail, their stages and last run; picking one hands it to the page (Scan
 // selects it, Edit switches to it, Help and About remember it). It also holds what used to be the
 // Scan page's left bar: New scan… (a name, a video path or an upload), and per scan, in its "⋯"
-// menu, Duplicate…, Delete… and whatever the page adds (the Scan page: upload or replace the video).
+// menu, Duplicate…, Remove the video…, Delete…, Discard the upload… for one that stopped, and whatever the
+// page adds (the Scan page: upload, continue or replace the video). upload.js sends the videos.
 // A full page to manage scans and workspaces (#24) can be linked from the foot of the list.
 // topbar.css styles it.
+
+import { uploadNewScan, uploadVideo, discardUpload, stoppedText, sameVideo, size } from '/upload.js';
 
 const STAGES = ['frames', 'mask', 'sfm', 'mvs', 'vggt', 'clean', 'texture'];
 const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -26,14 +29,15 @@ const ago = (t) => {
 const videoName = (w) => (w.video ? String(w.video).split('/').pop() : '');
 const contents = (w) => [w.frames && `${w.frames} keyframes`, w.faces && `${fmtN(w.faces)} faces`, w.textured && 'textured',
   w.custom && 'edited'].filter(Boolean).join(' · ');
-const runLine = (w) => (w.job === 'running' ? 'running now' : w.last_status ? `last run: ${w.last_status}` : 'not run yet')
+const videoLine = (w) => (w.video ? videoName(w) : w.upload ? w.upload.name : w.upload_removed ? 'no video: its upload was never finished' : 'no video yet');
+const runLine = (w) => (w.upload ? stoppedText(w.upload) + ' · ' : '') + (w.job === 'running' ? 'running now' : w.last_status ? `last run: ${w.last_status}` : 'not run yet')
   + (w.job !== 'running' && w.last_run ? ' · ' + ago(w.last_run) : '');
 
-let hooks = { open() {}, created() {}, deleted() {}, actions: () => [] };
+let hooks = { open() {}, created() {}, deleted() {}, changed() {}, actions: () => [] };
 let chip = null, panel = null, card = null, modal = null;
 let scans = null, current = null, loading = null;
 
-/** Wire the chip. `h`: open(name), created(name), deleted(name), actions(scan) -> [{label, title, run}]. */
+/** Wire the chip. `h`: open(name), created(name), deleted(name), changed(name): its video or upload went, actions(scan) -> [{label, title, run}]. */
 export function initChooser(chipEl, h) {
   hooks = { ...hooks, ...h };
   chip = chipEl;
@@ -112,7 +116,7 @@ function renderPanel() {
         ${w.preview != null ? `<img src="${thumbUrl(w)}" alt="" loading="lazy">` : '<span class="noimg"></span>'}
         <span class="sc-text"><span class="sc-name"><b>${esc(w.name)}</b><span class="dots">${STAGES.map((s) =>
           `<i class="${w.stages?.[s] ? 'on' : ''}" title="${s}${w.stages?.[s] ? ' done' : ''}"></i>`).join('')}</span>${w.job === 'running' ? '<span class="sc-run">running</span>' : ''}</span>
-          <small>${esc(contents(w) || (w.video ? videoName(w) : 'no video yet'))}</small>
+          <small>${esc(contents(w) || videoLine(w))}</small>
           <small class="${w.last_status === 'failed' && w.job !== 'running' ? 'bad' : ''}">${esc(runLine(w))}</small></span>
       </button>
       <button class="sc-more" data-more="${esc(w.name)}" aria-haspopup="menu" title="more for ${esc(w.name)}: duplicate, delete…">⋯</button>
@@ -138,19 +142,27 @@ function showCard(b) {  // a bigger picture and the details, beside the list
   const w = scans?.find((x) => x.name === b.dataset.name); if (!w || panel.querySelector('.sc-menu')) return;
   card.innerHTML = `${w.preview != null ? `<img src="${thumbUrl(w)}" alt="">` : ''}<b>${esc(w.name)}</b>
     <div class="muted">${esc(contents(w) || 'no results yet')}</div><div class="muted">${esc(runLine(w))}</div>
-    ${w.video ? `<div class="muted small">${esc(videoName(w))}</div>` : '<div class="muted small">no video yet</div>'}`;
+    <div class="muted small">${esc(w.video || !w.frames ? videoLine(w) : 'no video')}${w.video_size ? ` · ${size(w.video_size)}` : ''}</div>`;
   const r = b.getBoundingClientRect(), p = panel.getBoundingClientRect();
   card.hidden = false;
   card.style.top = Math.max(8, Math.min(r.top, innerHeight - card.offsetHeight - 8)) + 'px';
   card.style.left = Math.max(8, p.left - card.offsetWidth - 8) + 'px';
 }
 
-/** What a scan's menu offers: the page's own actions, then Duplicate and Delete. */
+/** Why a scan's uploaded video can't be removed now, or ''. */
+export const videoLocked = (w) => (w.job === 'running' ? 'stop the run first' : w.upload ? 'finish or discard the upload first'
+  : !w.stages?.frames || w.new_video ? 'no keyframes were made from it yet' : '');
+/** What a scan's menu offers: the page's own actions, then Duplicate, its video and Delete. */
 export function scanItems(w) {
+  const locked = videoLocked(w);
   return [...(hooks.actions(w) || []),
+    ...(w.upload ? [{ id: 'discard', label: 'Discard the upload…', disabled: w.upload.active, run: () => openDiscard(w),
+      title: w.upload.active ? 'it is arriving now, from this or another page' : `remove what has arrived of ${w.upload.name}` }] : []),
     { id: 'duplicate', label: 'Duplicate…', title: w.stages?.frames ? 'a copy with the same keyframes and masks, to try other settings or VGGT without touching this one'
       : 'make the keyframes first: a copy starts from them', disabled: !w.stages?.frames, run: () => openDuplicate(w) },
     { sep: true },
+    ...(w.video_size ? [{ id: 'remove-video', label: `Remove the video… (${size(w.video_size)})`, disabled: !!locked, run: () => openRemoveVideo(w),
+      title: locked || 'free its space: the keyframes and everything made from them stay' }] : []),
     { id: 'delete', label: 'Delete…', danger: true, title: "remove this scan's folder and everything made from it", run: () => openDelete(w) }];
 }
 // The "⋯" menu of one scan.
@@ -225,43 +237,6 @@ function closeModal() {
 }
 const busy = (on) => { if (on) modal.dataset.busy = '1'; else delete modal.dataset.busy; };
 
-/** Ask the server whether a video file would fit, before anything is created or sent: throws an error
- *  saying how much is needed and free. (A server that refuses in the middle of an upload closes the
- *  connection, which the browser reports as a plain network error, without the reason.) */
-export async function checkUpload(file, scan = null) {
-  const r = await api(`/api/upload-check?size=${file.size}${scan ? '&scan=' + enc(scan) : ''}`);
-  if (!r.ok) throw new Error(r.error);
-}
-
-/** A new scan from a video file. One that doesn't fit creates nothing, and if the server still refuses
- *  the upload, the scan just made for it goes again. `created()` runs once the scan exists, before the upload. */
-export async function uploadNewScan(name, file, progress, created) {
-  await checkUpload(file);
-  await post('/api/workspaces', { name });
-  created?.();
-  try { await uploadVideo(name, file, { progress }); } catch (e) {
-    if (e.refused) await post(`/api/workspaces/${enc(name)}/delete`, { confirm: name }).catch(() => {});
-    throw e;
-  }
-}
-
-/** A video file into a scan, with progress (0-1). `replace`: the scan already has one, and that is fine.
- *  An error the server answered with (not a lost connection) has `refused`. */
-export function uploadVideo(name, file, { replace = false, progress } = {}) {
-  return new Promise((ok, fail) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('PUT', `/api/workspaces/${enc(name)}/video?name=${enc(file.name)}${replace ? '&replace=1' : ''}`);
-    xhr.upload.onprogress = (e) => { if (e.lengthComputable) progress?.(e.loaded / e.total); };
-    xhr.onload = () => {
-      if (xhr.status < 300) return ok();
-      let why; try { why = JSON.parse(xhr.responseText).error; } catch {}
-      fail(Object.assign(new Error(why || xhr.statusText || 'upload refused'), { refused: true }));
-    };
-    xhr.onerror = () => fail(new Error('upload failed'));
-    xhr.send(file);
-  });
-}
-
 // New scan: the old left bar's form. Create makes it (from a local path, or empty); Upload video…
 // makes it under the typed name, or, with no name, under the file's (with a free suffix if taken).
 export function openNew() {
@@ -271,9 +246,9 @@ export function openNew() {
     <div class="sc-btns"><button class="sc-btn primary" id="scCreate">Create</button>
       <label class="sc-btn" title="upload a video file into the new scan: named as typed, or after the file">Upload video…<input type="file" id="scUpload" accept="video/*" hidden></label>
       <button class="sc-btn" data-cancel>Cancel</button></div>
-    <progress id="scProg" value="0" max="1" hidden></progress>
+    <progress id="scProg" value="0" max="1" hidden></progress><p class="muted" id="scSays" hidden></p>
     <div class="sc-help">Create with a path uses that video where it is; Upload video… copies a file into the scan. Without a name, an upload names the scan after its file.</div>
-    <div class="sc-err" id="scErr"></div>`);
+    <div class="sc-err" id="scErr"></div><div class="sc-btns" id="scAgain" hidden><button class="sc-btn primary">Try again</button></div>`);
   const err = (e) => { $('#scErr').textContent = e.message; busy(false); };
   $('#scNewName').focus();
   $('#scNewName').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#scCreate').click(); });
@@ -296,14 +271,30 @@ export function openNew() {
         name = base;
         for (let i = 2; taken.has(name); i++) name = `${base}-${i}`;
       }
-      const prog = $('#scProg');
-      await uploadNewScan(name, file, (f) => { prog.hidden = false; prog.value = f; }).catch((e) => {
+      let made = false;
+      await sent((say) => uploadNewScan(name, file, { ...say, created: () => { made = true; refresh(); } })).catch((e) => {
+        if (made) return stopped(name, file, e);
         throw typed && /already exists/.test(e.message)
           ? new Error(`a scan named "${typed}" already exists: choose another name, or use "Replace the video…" in that scan's ⋯ menu on the Scan page`) : e;
       });
-      done(name);
-    } catch (e) { err(e); $('#scProg').hidden = true; $('#scUpload').value = ''; }  // done: the window is gone
+      if (!$('#scAgain') || $('#scAgain').hidden) done(name);
+    } catch (e) { err(e); $('#scUpload').value = ''; }  // done: the window is gone
   });
+  async function sent(send) {  // with its progress in the window
+    const prog = $('#scProg'), says = $('#scSays'), go = (on) => { prog.hidden = says.hidden = !on; $('#scCreate').disabled = $('#scUpload').disabled = on; };
+    const say = (on) => { says.textContent = on ? 'Waiting for the connection: it goes on by itself. Keep this page open.' : 'Keep this page open until the upload ends.'; };
+    say(false); $('#scAgain').hidden = true;
+    try { await send({ progress: (f) => { if (prog.hidden) go(true); prog.value = f; }, waiting: say }); } finally { go(false); }
+  }
+  function stopped(name, file, e) {  // the scan is there, with what arrived
+    err(new Error(`${e.message} What has arrived is kept in the scan "${name}".`));
+    if (e.unreadable || ['taken', 'gone'].includes(e.code)) return;
+    $('#scAgain').hidden = false;
+    $('#scAgain').firstElementChild.onclick = async () => {
+      $('#scErr').textContent = ''; busy(true);
+      try { await sent((say) => uploadVideo(name, file, say)); done(name); } catch (x) { stopped(name, file, x); }
+    };
+  }
   function done(name) { busy(false); closeModal(); refresh(); hooks.created(name); }
 }
 
@@ -326,6 +317,55 @@ function openDuplicate(w) {
   });
 }
 
+/** What removing a scan's video frees and what is lost, from the server's answer to /size. HTML. */
+export function removeVideoText(z) {
+  const v = z.video, also = v.also_in.map((n) => `<b>${esc(n)}</b>`).join(', ');
+  return `<b>${esc(v.name)}</b> is <b>${size(v.bytes)}</b> of the ${size(z.bytes)} this scan holds. Removing it frees `
+    + (v.frees ? `${v.frees_exact ? '' : 'about '}<b>${size(v.frees)}</b> of disk space.`
+      : also ? `<b>nothing</b> now: ${also} ${v.also_in.length === 1 ? 'has' : 'have'} the same video, and ${v.also_in.length === 1 ? 'keeps' : 'keep'} it.`
+        : '<b>nothing</b> now: another copy on the disk shares it.')
+    + `<br><br>The keyframes and everything made from them stay. What you lose: making the keyframes again with other options, or adding more
+      from this video later. For that you would need to upload it again, so keep the original if you may want it.`;
+}
+export const removeVideo = (name, video) => post(`/api/workspaces/${enc(name)}/video/remove`, { video });
+function openRemoveVideo(w) {
+  const $ = openModal('Remove the video', w.name, `<p id="scVidInfo">measuring…</p>
+    <div class="sc-btns"><button class="sc-btn danger-solid" id="scVidGo" disabled>Remove the video</button><button class="sc-btn" data-cancel>Cancel</button></div>
+    <div class="sc-err" id="scErr"></div>`);
+  const go = $('#scVidGo'); let video = null;
+  modal.querySelector('.sc-win [data-cancel]').focus();
+  const failed = (e) => { busy(false); if ($('#scErr')) $('#scErr').textContent = e.message; };
+  api(`/api/workspaces/${enc(w.name)}/size`).then((z) => {
+    if (!$('#scVidInfo')) return;
+    if (!z.video) throw new Error('This scan has no uploaded video any more.');
+    video = z.video.name; $('#scVidInfo').innerHTML = removeVideoText(z); go.disabled = false;
+  }).catch(failed);
+  go.addEventListener('click', async () => {
+    go.disabled = true; $('#scErr').textContent = ''; busy(true);
+    try { await removeVideo(w.name, video); busy(false); closeModal(); await refresh(); hooks.changed(w.name); } catch (e) { failed(e); go.disabled = false; }
+  });
+}
+
+/** What discarding a stopped upload removes. HTML. */
+export const discardText = (w) => `${stoppedText(w.upload)}: what has arrived of <b>${esc(sameVideo(w.upload))}</b> is deleted from the computer. The original is not touched.<br><br>`
+  + (w.upload.only ? `<b>${esc(w.name)}</b> was made for this upload and holds nothing else, so it goes too.` : `Everything else in <b>${esc(w.name)}</b> stays.`);
+export function openDiscard(w) {
+  const $ = openModal('Discard the upload', w.name, `<p>${discardText(w)}</p>
+    <div class="sc-btns"><button class="sc-btn danger-solid" id="scDisGo">Discard</button><button class="sc-btn" data-cancel>Cancel</button></div>
+    <div class="sc-err" id="scErr"></div>`);
+  $('#scDisGo').focus();
+  $('#scDisGo').addEventListener('click', async () => {
+    $('#scDisGo').disabled = true; busy(true);
+    try {
+      const r = await discardUpload(w.name, w.upload);
+      busy(false); closeModal(); await refresh();
+      if (r.scan_deleted) { forget(w.name); hooks.deleted(w.name, scans || []); } else hooks.changed(w.name);
+    } catch (e) { busy(false); $('#scErr').textContent = e.message; }
+  });
+}
+/** What this browser remembers of a scan that is gone. */
+export function forget(name) { for (const k of ['mg.run.', 'mg.assist.', 'mg.mode.', 'mg.export.']) try { localStorage.removeItem(k + name); } catch {} }
+
 // Delete a scan: its folder and everything in it, after typing its name.
 function openDelete(w) {
   const name = w.name;
@@ -340,12 +380,11 @@ function openDelete(w) {
   box.focus();
   box.addEventListener('input', () => { go.disabled = box.value !== name; });
   box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !go.disabled) go.click(); });
-  const sz = (b) => b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? (b / 1e6).toFixed(0) + ' MB' : b >= 1e3 ? (b / 1e3).toFixed(0) + ' kB' : b + ' bytes';
   api(`/api/workspaces/${enc(name)}/size`).then((z) => {
     const info = $('#scDelInfo'); if (!info) return;
-    info.innerHTML = `<b>${esc(z.path)}</b><br>${z.files.toLocaleString()} file${z.files === 1 ? '' : 's'}, ${sz(z.bytes)}`
-      + ` · frees ${z.frees_exact ? '' : 'about '}<b>${sz(z.frees)}</b> of disk space`
-      + (z.shared > 1e6 ? `<br>${sz(z.shared)} of its data is shared with copies of it (Duplicate or a backup); that stays on disk while they exist.` : '')
+    info.innerHTML = `<b>${esc(z.path)}</b><br>${z.files.toLocaleString()} file${z.files === 1 ? '' : 's'}, ${size(z.bytes)}`
+      + ` · frees ${z.frees_exact ? '' : 'about '}<b>${size(z.frees)}</b> of disk space`
+      + (z.shared > 1e6 ? `<br>${size(z.shared)} of its data is shared with copies of it (Duplicate or a backup); that stays on disk while they exist.` : '')
       + (z.video_kept_for?.length ? `<br>Its video is kept for ${z.video_kept_for.map((n) => `<b>${esc(n)}</b>`).join(', ')}, which use${z.video_kept_for.length === 1 ? 's' : ''} it too.` : '')
       + (z.video_outside ? `<br>The video it was made from stays where it is: ${esc(z.video_outside)}` : '')
       + (w.job === 'running' ? '<br>A run is using it: stop the run first.' : '');
@@ -354,7 +393,7 @@ function openDelete(w) {
     go.disabled = true; go.textContent = 'Deleting…'; $('#scErr').textContent = ''; busy(true);
     try {
       await post(`/api/workspaces/${enc(name)}/delete`, { confirm: name });
-      for (const k of ['mg.run.', 'mg.assist.', 'mg.mode.', 'mg.export.']) try { localStorage.removeItem(k + name); } catch {}
+      forget(name);
       busy(false); closeModal();
       await refresh();
       hooks.deleted(name, scans || []);

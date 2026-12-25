@@ -15,7 +15,7 @@ import '/scrollbar.js';
 import { initChooser, chooserScan } from '/scanchooser.js';
 import { openExport } from '/export.js';
 import { phoneBar, pageItems } from '/phone.js';
-export { updateScans, checkUpload, uploadVideo, uploadNewScan, thumbUrl } from '/scanchooser.js';
+export { updateScans, thumbUrl } from '/scanchooser.js';
 
 export const PAGES = [
   { id: 'scan', label: 'Scan', href: '/', title: 'run the pipeline on a scan, preview it and export it' },
@@ -42,7 +42,7 @@ const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 /** Render the bar into the page's <header class="topbar">. `id` is one of the PAGES ids.
  *  `hooks` tell the scan chooser what the page does with a scan (see scanchooser.js):
  *  open(name) when one is picked, created(name) after New scan… or Duplicate…, deleted(name, scans)
- *  after Delete…, actions(scan) for extra items in a scan's ⋯ menu (Export… is added after them on
+ *  after Delete…, changed(name) after its video or its upload was removed, actions(scan) for extra items in a scan's ⋯ menu (Export… is added after them on
  *  every page). Without them (Help, About), a
  *  picked scan is only remembered, for the Scan and Edit links: these pages are read beside a working
  *  one, so they stay put; a new or copied scan opens on the Scan page, where it is run. */
