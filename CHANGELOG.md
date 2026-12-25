@@ -24,6 +24,8 @@ the image with that version, and the About page and `mg --version` show it.
   screen: swipe for the next, pinch to zoom, drag to move, with Photo, Subject and Mask and a strip of
   thumbnails under them. The camera path's map moves and zooms the same way, and a tap opens a photo. Each
   view says once what the fingers do. The mouse and the keys work as before.
+- **On a phone, the bottom bar and New scan no longer go off the screen**: the page is now fixed to what is
+  visible, instead of to a height that can lag behind the browser's address bar.
 - **The Scan page fits windows from 700 to 1100 px wide**: it stacked its parts, so the page scrolled and
   the top bar went with it. It now keeps the same layout as in a wide window.
 - **Requests from other websites are refused** (part of #70): the app answers only when opened as this
