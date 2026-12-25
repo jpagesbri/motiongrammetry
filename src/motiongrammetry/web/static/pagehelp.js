@@ -17,6 +17,7 @@
 // window). pagehelp.css styles it, and the button; the icon is Tabler's help-circle (icons.js).
 
 import { icon } from '/icons.js';
+import { phone } from '/phone.js';
 
 // Each page: its name in the window's title, and a line on what the page is for.
 const PAGES = {
@@ -78,6 +79,35 @@ export const VIEWS = {
     '<b>Built with</b>, <b>AI models</b>, <b>Content</b> and <b>Python packages</b>: what motiongrammetry builds on, each with its license.',
     '<b>For distributors</b>: what redistributing it involves, and every license text in one file.',
   ], moreLabel: 'Installing and updating, in Help →' },
+};
+
+// The Scan page's views on a phone (phonescan.js): its own words, as there is no mouse, no keys and no side by side.
+const PHONE_MORE = '#phone', PHONE_INTRO = 'Three tabs at the bottom: <b>Progress</b> runs the scan, <b>3D</b> shows the model, <b>Photos</b> the pictures taken from your video. <b>⋮</b> has the rest: Export, Film again, Duplicate, Delete.';
+const PHONE_ASSISTED = [
+  'The top says what the scan is doing, or what it needs from you, with the button to go on.',
+  'If something looks wrong it stops and asks, before building on it. Read the note, then choose.',
+  '<b>All steps</b>: tap one for its result and its main options, with the value suggested for your scan and why. The last one, <b>Place your model</b>, sets which way is up.',
+  '<b>Stop</b> asks first. Finished steps are kept. You can lock your phone or leave: the run goes on, on the computer.',
+];
+const PHONE = {
+  'scan-assisted': { label: 'Progress · Assisted', items: PHONE_ASSISTED },
+  'scan-manual': { label: 'Progress · Manual', items: [
+    '<b>All steps</b>: tap a step for every option it has, and <b>Run this step</b>.',
+    'Or tick several and press <b>Run selected</b>. <b>Check</b> looks for problems first, without running anything.',
+    '<b>Preset</b> sets several options at once, for common problems. A changed option is outlined, and says why if something else set it.',
+    '<b>Log</b>: what the programs print, and every run of this scan.',
+  ] },
+  'scan-3d': { label: '3D', items: [
+    'Drag with a finger to turn the model. The button at the top right brings all of it back into view.',
+    '<b>Layers</b>: what shows (the cameras, points, model), its look, and which way is up.',
+    '<b>Persp / Ortho</b>: how depth is drawn. In Ortho, sizes and parallel lines stay true.',
+  ] },
+  'scan-frames': { label: 'Photos', items: [
+    '<b>‹</b> and <b>›</b> go through the pictures; so does tapping the bars.',
+    '<b>Overlay</b>, <b>Compare</b> and <b>Mask</b> show what was taken as the subject.',
+    '<b>Flagged</b>: only the ones worth a look, such as a blurred one, or one without a camera.',
+    '<b>View from this camera</b> shows the model from where you stood for that picture.',
+  ] },
 };
 
 const OFF = 'mg.hints.off';   // browser storage: the hints closed with their ✕
@@ -168,18 +198,18 @@ function build() {
 /** Open the help window for the page and what it shows now. */
 export function openHelp() {
   build();
-  const p = PAGES[page] || { title: page, intro: '' };
+  const onPhone = phone.on && page === 'scan', p = { ...(PAGES[page] || { title: page, intro: '' }), ...(onPhone && { intro: PHONE_INTRO }) };
   const shown = (views?.() || [page]).filter((v) => VIEWS[v]);
   const newTab = page === 'about' ? '' : ' target="_blank" rel="noopener"';  // Scan and Edit keep their work
   $('phTitle').textContent = `Help · ${p.title}`;
   $('phBody').innerHTML = (p.intro ? `<p class="ph-intro">${p.intro}</p>` : '') + shown.map((v) => {
-    const h = VIEWS[v];
+    const h = onPhone ? { ...PHONE[v], more: PHONE_MORE } : VIEWS[v];
     return `<div class="ph-view" data-view="${v}">${h.label !== p.title ? `<h3>${h.label.replace('&', '&amp;')}</h3>` : ''}
       <ul>${h.items.map((i) => `<li>${i}</li>`).join('')}</ul>
       <a class="ph-more" href="/help${h.more}"${newTab}>${h.moreLabel || 'Read more in Help →'}</a></div>`;
   }).join('');
   const off = offHints().size;
-  $('phHints').hidden = !off;
+  $('phHints').hidden = !off || onPhone;  // the hints are about the mouse
   $('phHints').textContent = `Show the ${off === 1 ? 'hint' : `${off} hints`} you closed`;
   if (modal.hidden) opener = document.activeElement;
   modal.hidden = false;

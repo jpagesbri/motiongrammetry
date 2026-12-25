@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>motiongrammetry · how to</title>
 <style>
   :root {
@@ -50,6 +50,7 @@
 <link rel="stylesheet" href="/topbar.css">
 <link rel="stylesheet" href="/scrollbar.css">
 <link rel="stylesheet" href="/export.css">
+<link rel="stylesheet" href="/phone.css" id="phoneCss" media="(max-width: 700px), (max-height: 500px) and (pointer: coarse)">  <!-- the phone layout, and when it applies (phone.js reads it here) -->
 <!-- three.js for the Export window's 3D preview (export.js), loaded only when it shows a file -->
 <script type="importmap">
 { "imports": {
@@ -123,6 +124,23 @@ other options without starting over. A stage whose input changed after it ran is
   <li>Follow the progress there; when <code>texture</code> is done, open the <b>Preview</b> tab: the model, its keyframes and masks, and the files.</li>
   <li>Check that the model stands the right way (the assisted run asks; otherwise the <b>Orientation &amp; origin</b> button in the Preview's Layers box), then <b>Export…</b>.</li>
 </ol>
+
+<h2 id="phone">On a phone</h2>
+<p>On a phone the same pages have a layout of their own. The computer does the work: the phone films, sends the video and
+shows the result. (To open the app from your phone, see <i>Use it from your phone</i> in the project's install guide.)</p>
+<ol>
+  <li><b>New scan</b>: read the three tips, give it a name, then <b>Film it now</b> or <b>Choose a video</b>.</li>
+  <li><b>Keep the page open until the upload ends.</b> Meanwhile you can say what you filmed and how. If the connection
+  drops, <b>Try again</b> sends the video again.</li>
+  <li><b>Start</b>. From here you can lock the phone or close the page: the run goes on.</li>
+  <li><b>Progress</b> says which step is running. If something looks wrong it stops and asks you before going on. <b>Stop</b>
+  asks first, and finished steps are kept.</li>
+  <li>When it is ready: <b>See it in 3D</b>, and <b>Export</b>.</li>
+</ol>
+<p><b>3D</b> is the model, with its layers and look behind the <b>Layers</b> button; <b>Photos</b> are the pictures taken from your
+video, with what was found as the subject. In Progress, <b>All steps</b> has each step's result and options: the main ones in
+<b>Assisted</b>, all of them in <b>Manual</b>. <b>⋮</b> at the top has Export, Film again (another video for the same scan),
+Duplicate and Delete. Sculpting and painting need a bigger screen: open the scan on your computer.</p>
 
 <h2 id="assisted">Assisted run</h2>
 <p>A guided run for your own capture: choose <b>Assisted</b> at the top of the Run tab (Manual is the same screen, see below). It asks what you filmed and how, picks

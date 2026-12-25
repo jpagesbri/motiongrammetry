@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>motiongrammetry</title>
 <style>
   :root {
@@ -310,7 +310,7 @@
   .checkres { margin-top: 8px; font-size: 12px; }
   a.btn { text-decoration: none; color: var(--text); }
   progress { width: 100%; height: 6px; }
-  @media (max-width: 1100px) {  /* a small window: the same layout, but placing the model goes in one column */
+  @media (max-width: 1100px) {  /* a small window: the same layout, but placing the model goes in one column (phones: phone.css) */
     .as-place { grid-template-columns: 1fr; height: auto; }
     .as-place .slot { height: 50vh; }
   }
@@ -326,6 +326,7 @@
 <link rel="stylesheet" href="/notes.css">
 <link rel="stylesheet" href="/pagehelp.css">
 <link rel="stylesheet" href="/viewsettings.css">
+<link rel="stylesheet" href="/phone.css" id="phoneCss" media="(max-width: 700px), (max-height: 500px) and (pointer: coarse)">  <!-- the phone layout, and when it applies (phone.js reads it here) -->
 <script type="importmap">
 { "imports": {
     "three": "/vendor/three/build/three.module.js",
@@ -475,6 +476,8 @@ import { openExport, exportHooks } from '/export.js';
 import { pageHelp, hint, inText } from '/pagehelp.js';
 import { icon } from '/icons.js';
 import { viewSettings, holesOption, holesCount } from '/viewsettings.js';
+import { phone } from '/phone.js';
+import { phoneScan } from '/phonescan.js';
 import { openPathView, pathViewOpen, flagIcon } from '/camerapath.js';
 import { noteHtml, diagNote, diagShort, diagDetails, confirmHtml, setShortForms } from '/notes.js';
 // A camera-path note's "View path" button (see viewPath)
@@ -484,9 +487,9 @@ const CAMERA_CODES = ['camera-path-jump', 'cameras-far-away', 'cameras-collapsed
 // here; a deleted one is left for the next; a scan's ⋯ menu also uploads or replaces its video.
 mountTopbar('scan', {
   open: (name) => select(name),
-  created: (name) => select(name),
+  created: (name) => (phone.on ? mobile.open(name) : select(name)),
   deleted: (name, list) => scanDeleted(name, list),
-  actions: (w) => [{ label: w.video ? 'Replace the video…' : 'Upload a video…', run: () => chooseVideo(w.name),
+  actions: (w) => [{ id: 'video', label: w.video ? 'Replace the video…' : 'Upload a video…', run: () => chooseVideo(w.name),
     title: w.video ? `upload another video into ${w.name}: you are asked first, and its keyframes and every step after them need running again`
       : `upload a video file into ${w.name}` }],
 });
@@ -533,6 +536,7 @@ function defaultLayers(L) {
   layerOn.dense = top === 'dense';
   layerTop = top;
 }
+let mobile = null;         // the phone's screens (phonescan.js), once the page has read the scans
 
 // ---------------------------------------------------------------- viewer
 const view = $('view');
@@ -584,6 +588,7 @@ controls.addEventListener('change', render);
 new ResizeObserver(() => {
   const w = view.clientWidth, h = view.clientHeight;
   renderer.setSize(w, h, false); proj.resize(w / Math.max(h, 1)); render();
+  if (w && reloadScene.fitted?.again) { reloadScene.fitted.again = false; fitView(); }
 }).observe(view);
 const fmt = (n) => n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n);
 
@@ -701,7 +706,7 @@ function fitView() {
 }
 
 async function reloadScene() {
-  const s = wsState;
+  const s = wsState, name = current, gone = () => current !== name;  // left for another scan, or for none, while it loads
   const status = (txt) => { $('loading').style.display = txt ? 'block' : 'none'; $('loading').textContent = txt; };
   if (!s.layers.cameras) {
     LAYERS.forEach(([k]) => setLayer(k, null));
@@ -710,6 +715,7 @@ async function reloadScene() {
   status('loading scene…');
   try {
     const sc = await api(`/api/workspaces/${current}/scene`);
+    if (gone()) return;
     extent = sc.extent; camData = sc.cameras; selCam = -1;
     sceneT = rowsToMatrix(sc.transform); autoT = rowsToMatrix(sc.auto || sc.transform);
     if (!OR.active) { root.matrix.copy(sceneT); root.matrixWorldNeedsUpdate = true; }
@@ -718,11 +724,11 @@ async function reloadScene() {
     setLayer('cameras', buildCameras(camData), `${camData.length}`);
     if (pathViewOpen()) viewPath();  // opened before the cameras had loaded
     for (const k of ['sparse', 'dense']) {
-      if (s.layers[k] && (layerOn[k] || k === 'sparse')) { status(`loading ${k}…`); setLayer(k, ...(await loadPoints(k))); }
+      if (s.layers[k] && (layerOn[k] || k === 'sparse')) { status(`loading ${k}…`); const l = await loadPoints(k); if (gone()) return; setLayer(k, ...l); }
       else if (!s.layers[k]) setLayer(k, null);
     }
     for (const k of ['raw', 'clean', 'textured', 'custom']) {
-      if (s.layers[k] && layerOn[k]) { status(`loading ${k} mesh…`); setLayer(k, ...(await loadMesh(k))); }
+      if (s.layers[k] && layerOn[k]) { status(`loading ${k} mesh…`); const l = await loadMesh(k); if (gone()) return; setLayer(k, ...l); }
       else if (!s.layers[k]) setLayer(k, null);
       else if (layerObj[k]) setLayer(k, null);
     }
@@ -731,8 +737,9 @@ async function reloadScene() {
     // first mesh appears where only points were framed; otherwise the view stays as it was left.
     const meshShown = ['custom', 'textured', 'clean', 'raw'].some((k) => layerObj[k]?.visible), f = reloadScene.fitted;
     if (!f || f.extent !== extent || (meshShown && !f.mesh)) { fitView(); reloadScene.fitted = { extent, mesh: meshShown }; }
+    if (phone.on && !view.clientWidth) reloadScene.fitted.again = true;  // a phone's 3D tab was not open: frame the new result when it is
     if (s.preview_stale) capturePreview();
-  } catch (e) { console.error(e); $('runErr').textContent = 'viewer: ' + e.message; }
+  } catch (e) { if (gone()) return; console.error(e); $('runErr').textContent = 'viewer: ' + e.message; }
   status('');
 }
 
@@ -1190,6 +1197,7 @@ async function fvStats() {
   const key = [current, wsState.frames.length, wsState.masks.length, lastVersion].join('|');
   if (FV.statsFor === key) return;
   FV.statsFor = key; FV.stats = null;
+  if (phone.on && !wsState.frames.length) return;  // the phone's Photos says there are none yet
   try { FV.stats = await api(`/api/workspaces/${current}/frame-stats`); } catch { FV.stats = []; }
   fvTrack(); fvInfo();
   if (FV.pendingFlagged) { FV.pendingFlagged = false; const l = fvList(); if (l.length) fvGo(l[0]); }
@@ -1464,6 +1472,7 @@ async function refreshList() {  // the scans, for the top bar's chooser and the 
   scans = await api('/api/workspaces');
   updateScans(scans);
   renderGlimpse();
+  mobile?.changed();  // its picture may be new
 }
 
 async function select(name) {
@@ -1479,17 +1488,38 @@ async function select(name) {
   $('rerunInfo').textContent = ''; $('checkOut').innerHTML = ''; $('runErr').textContent = '';
   $('log').textContent = ''; $('hint').style.display = 'none';
   Object.keys(layerObj).forEach((k) => setLayer(k, null));
-  history.replaceState(null, '', '#' + name);
+  history.replaceState(history.state, '', '#' + name);
   await refreshList();
-  await refreshState();
+  await refreshState(phone.on ? async () => {  // a phone shows the progress while the model still loads
+    runMode = modeFor(name); await loadAdvice(); if (current === name) renderRun();
+  } : null);
+  if (current !== name) return;  // another scan was chosen meanwhile, or none
   runMode = modeFor(name); await loadAdvice(); renderRun();
   if (isShown('preview') && pvMode === 'frames') fvOpen();
 }
 
+// No scan open, as when the page is opened without one (the phone's list of scans).
+function deselect() {
+  if (!current) return;
+  filmPause(); unmountPlace();
+  if (OR.active) orientEnd(null);
+  orientOpen = false; orientHome();
+  current = null; wsState = null; jobSnap = null; lastJobStatus = null; lastStageDone = ''; lastVersion = null; layerDefaultsFor = null;
+  RO = RO_DEFAULT(); AS = AS_DEFAULT(); lastLog = {}; lastDur = {}; lastFailure = null; liveTracks = {}; trackState = { stage: null }; trackSince = 0;
+  Object.keys(layerObj).forEach((k) => setLayer(k, null));
+  filmKey = ''; $('strip').innerHTML = ''; $('frameCount').textContent = ''; filmUi();
+  $('rerunInfo').textContent = ''; $('checkOut').innerHTML = ''; $('runErr').textContent = ''; $('log').textContent = ''; $('history').innerHTML = '';
+  $('topStatus').textContent = ''; $('loading').style.display = 'none'; $('hint').style.display = '';
+  runMode = 'assisted'; setScan(null); renderGlimpse(); renderLayerToggles(); renderRun();
+}
+
 async function refreshState(beforeScene) {  // beforeScene: runs once the state is in, before the (slow) 3D reload
   if (!current) return;
-  wsState = await api(`/api/workspaces/${current}/state`);
+  const name = current, st = await api(`/api/workspaces/${name}/state`);
+  if (current !== name) return;
+  wsState = st;
   await refreshHistory();
+  if (current !== name) return;
   setScan(current);
   renderStages(); renderRail();
   renderFilm();
@@ -1500,6 +1530,7 @@ async function refreshState(beforeScene) {  // beforeScene: runs once the state 
   if (wsState.version !== lastVersion || newDefaults) {
     if (wsState.version !== lastVersion && lastVersion != null && !isShown('preview')) $('pvPip').hidden = false;  // something new to look at
     lastVersion = wsState.version; await reloadScene();
+    if (current !== name) return;
     if (isShown('preview') && pvMode === 'frames') fvOpen();
   } else renderLayerToggles();
   orientUi();
@@ -1572,9 +1603,13 @@ function pageState(p) {
   if (p === 'place') return wsState?.orientation?.user || AS.placed ? 'done' : '';
   return '';
 }
+const warn = (st) => (wsState?.manifest?.diagnostics?.[st] || []).some((d) => d.level !== 'info') || AS.advice.some((a) => a.stage === st && a.level === 'fix');
+function tickStage(st, on) {
+  const s = new Set(RO.sel); on ? s.add(st) : s.delete(st);
+  RO.sel = STAGES.filter((x) => s.has(x)); roSave(); renderRunBar();
+}
 function renderRail() {
   const cur = curPage(), manual = runMode === 'manual', sel = new Set(RO.sel);
-  const warn = (st) => (wsState?.manifest?.diagnostics?.[st] || []).some((d) => d.level !== 'info') || AS.advice.some((a) => a.stage === st && a.level === 'fix');
   $('rail').innerHTML = '<h2>Steps</h2>' + pages().map((p) => {
     const st = pageState(p), j = jobSnap?.stages?.[p], stage = !!AS_INFO[p], box = manual && stage;
     const t = st === 'run' && j?.start ? Date.now() / 1000 - j.start : stage && st !== 'queued' ? lastDur[p] : null;
@@ -1588,10 +1623,7 @@ function renderRail() {
       ${st === 'run' ? `<div class="rbar ${f == null ? 'indet' : ''}"><i style="width:${f != null ? Math.round(f * 100) : 30}%"></i></div>` : ''}</div>`;
   }).join('');
   $('rail').querySelectorAll('[data-page]').forEach((el) => el.addEventListener('click', (e) => { if (!e.target.matches('input')) goPage(el.dataset.page); }));
-  $('rail').querySelectorAll('[data-stage]').forEach((c) => c.addEventListener('change', () => {
-    const s = new Set(RO.sel); c.checked ? s.add(c.dataset.stage) : s.delete(c.dataset.stage);
-    RO.sel = STAGES.filter((x) => s.has(x)); roSave(); renderRunBar();
-  }));
+  $('rail').querySelectorAll('[data-stage]').forEach((c) => c.addEventListener('change', () => tickStage(c.dataset.stage, c.checked)));
 }
 function renderRunBar() {
   const manual = runMode === 'manual', running = jobSnap?.status === 'running';
@@ -1609,6 +1641,10 @@ function renderRunBar() {
 }
 $('runStatus').addEventListener('click', () => { if (jobSnap?.status === 'running') goPage(jobSnap.current); });
 function renderRun() {
+  renderPage();
+  mobile?.changed();
+}
+function renderPage() {
   renderRunBar(); renderRail();
   unmountPlace(true);  // the 3D view goes back to the Preview before the page below is rebuilt
   const p = curPage();
@@ -1700,12 +1736,13 @@ async function asSubject(main) {
   }
   $('asNext').addEventListener('click', () => goPage('frames'));
 }
-async function runStages(stages) {
+async function runStages(stages, ask = runMode === 'assisted') {
   $('runErr').textContent = ''; $('checkOut').innerHTML = ''; $('rerunInfo').textContent = '';
   // Assisted stops after a step whose warnings need a choice (SfM's camera path), instead of
-  // building the next steps on top of it; Manual runs every ticked step, as asked.
-  if (runMode === 'assisted') asChoices ||= await api('/api/assist');
-  const pause_on = runMode === 'assisted' ? asChoices.pause_on : [];
+  // building the next steps on top of it; Manual runs every ticked step, as asked. (`ask`: the
+  // phone's Start and Carry on stop on it in both.)
+  if (ask) asChoices ||= await api('/api/assist');
+  const pause_on = ask ? asChoices.pause_on : [];
   await api(`/api/workspaces/${current}/run`, { method: 'POST', body: JSON.stringify({ stages, options: runOptions(), pause_on }) });
   liveTracks = {}; trackState = { stage: null }; trackSince = 0; stepsClosed.clear(); setLogMode('live'); lastFailure = null;
   jobSnap = { status: 'running', current: stages[0], stages: Object.fromEntries(stages.map((s, i) => [s, { status: i ? 'queued' : 'running' }])) };
@@ -1723,7 +1760,7 @@ function asRunHtml() {  // a step running: its sub-steps, a glimpse of the resul
     ${hint('run-stop', 'Switching mode, tab or scan does not stop it: only Stop does.', 'div')}</div>`;
 }
 function asTick() {  // every poll while a step runs: the live parts only (typing in an option is not disturbed)
-  renderRunBar(); renderRail();
+  renderRunBar(); renderRail(); mobile?.tick();
   const el = $('asRunSteps'), st = jobSnap?.current, tr = liveTracks[st];
   if (!el || jobSnap?.status !== 'running' || !tr) return;
   el.innerHTML = stepsHtml(tr, true, prevTrack(st));
@@ -1741,11 +1778,7 @@ function stagePage(main, st) {
   const assisted = runMode === 'assisted', [title, what, time] = AS_INFO[st];
   const running = jobSnap?.status === 'running', mine = running && jobSnap.current === st, queued = jobSnap?.stages?.[st]?.status === 'queued';
   const state = stageState(st), done = state === 'done' || state === 'stale';
-  const tips = AS.advice.filter((a) => a.stage === st);
-  const j = jobSnap?.stages?.[st];
-  const allDiags = ((j?.diagnostics?.length ? j.diagnostics : (wsState?.manifest?.diagnostics || {})[st]) || []).filter((d) => d.level !== 'info' || !mine);
-  const plain = assisted && done ? tips.find((a) => a.plain) : null;  // the camera-path card, with its choices
-  const f = jobSnap?.failure || lastFailure;
+  const plain = stageAdvice(st).plain;
   const opts = optSpec.filter((o) => o.stages.includes(st) && !o.stages.includes('*'));
   const shown = assisted ? opts.filter((o) => o.group === 'basic' || o.name in RO.values) : opts.filter((o) => o.group === 'basic');
   const rest = opts.filter((o) => !shown.includes(o));
@@ -1768,14 +1801,7 @@ function stagePage(main, st) {
       ${assisted && done && !running && next && !plain ? `<button class="btn primary" id="asNext">Continue: ${pageLabel(next)}</button>` : ''}
       ${assisted && prev ? '<button class="btn" id="asBack">Back</button>' : ''}
       ${!mine ? `<button class="btn" id="asLogBtn">${drawerOpen ? 'Hide log' : 'Show log'}</button>` : ''}</div>`;
-  if (f && f.stage === st && !mine && state !== 'done') {
-    const errs = f.diagnostics?.length ? f.diagnostics : [{ level: 'error', code: f.status === 'cancelled' ? 'cancelled' : 'stage-failed', message: 'the log says what happened' }];
-    const d = diagShort(errs[0]);
-    $('asResult').innerHTML = noteHtml({ level: f.status === 'cancelled' ? 'info' : 'error', title: d.title, line: d.line,
-      buttons: f.log ? `<button class="btn" data-log="${f.log}">Open log</button>` : '', details: diagDetails(errs) });
-  } else if (done) {
-    $('asResult').innerHTML = resultNotesHtml(st, tips, allDiags, { assisted, stale: state === 'stale', plain, running });
-  }
+  stageResult($('asResult'), st);
   if ($('cleanFrom')) { $('cleanFrom').value = RO.from; $('cleanFrom').addEventListener('change', () => { RO.from = $('cleanFrom').value; roSave(); }); }
   bindOpts(main); renderDisk();
   if ($('lastRun')) $('lastRun').addEventListener('toggle', renderLastSteps);
@@ -1786,10 +1812,29 @@ function stagePage(main, st) {
   $('asLogBtn')?.addEventListener('click', () => { openDrawer(!drawerOpen); $('asLogBtn').textContent = drawerOpen ? 'Hide log' : 'Show log'; });
   bindStop($('asStop'));
   main.querySelectorAll('[data-go]').forEach((a) => a.addEventListener('click', () => goPage(a.dataset.go)));
-  main.querySelectorAll('[data-log]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); openLog(a.dataset.log); }));
   main.querySelectorAll('[data-rerun]').forEach((a) => a.addEventListener('click', () => rerunFrom(a.dataset.rerun)));
-  main.querySelectorAll('[data-asframes]').forEach((b) => b.addEventListener('click', () => openFrames(b.tagName === 'BUTTON' ? 'flagged' : 'all')));
-  bindNotes($('asResult'), st, tips);
+  $('lastRun')?.querySelector('[data-log]').addEventListener('click', (e) => { e.preventDefault(); openLog(e.target.dataset.log); });
+}
+// A step's advice and diagnostics, and the camera-path card with its choices (`plain`: Assisted only).
+function stageAdvice(st, assisted = runMode === 'assisted') {
+  const mine = jobSnap?.status === 'running' && jobSnap.current === st, state = stageState(st), j = jobSnap?.stages?.[st];
+  const tips = AS.advice.filter((a) => a.stage === st), done = state === 'done' || state === 'stale';
+  const diags = ((j?.diagnostics?.length ? j.diagnostics : (wsState?.manifest?.diagnostics || {})[st]) || []).filter((d) => d.level !== 'info' || !mine);
+  return { mine, state, tips, done, diags, plain: assisted && done ? tips.find((a) => a.plain) : null };
+}
+// A step's result or failure, with its notes and their buttons, into `box`: on its page, and on the
+// phone's Progress for the step that needs you (always as Assisted there).
+function stageResult(box, st, assisted = runMode === 'assisted') {
+  const { mine, state, tips, done, diags, plain } = stageAdvice(st, assisted), f = jobSnap?.failure || lastFailure;
+  if (f && f.stage === st && !mine && state !== 'done') {
+    const errs = f.diagnostics?.length ? f.diagnostics : [{ level: 'error', code: f.status === 'cancelled' ? 'cancelled' : 'stage-failed', message: 'the log says what happened' }];
+    const d = diagShort(errs[0]);
+    box.innerHTML = noteHtml({ level: f.status === 'cancelled' ? 'info' : 'error', title: d.title, line: d.line,
+      buttons: f.log ? `<button class="btn" data-log="${f.log}">Open log</button>` : '', details: diagDetails(errs) });
+  } else box.innerHTML = done ? resultNotesHtml(st, tips, diags, { assisted, stale: state === 'stale', plain, running: jobSnap?.status === 'running' }) : '';
+  box.querySelectorAll('[data-log]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); openLog(a.dataset.log); }));
+  box.querySelectorAll('[data-asframes]').forEach((b) => b.addEventListener('click', () => openFrames(b.tagName === 'BUTTON' ? 'flagged' : 'all')));
+  bindNotes(box, st, tips, assisted);
 }
 // A step's result, at every step of Assisted and on Manual's step pages: one line with its numbers,
 // then a note (notes.js) per advice item and per diagnostic that no advice item explains (an item's
@@ -1852,13 +1897,13 @@ function viewPath() {
     onPick: (k) => { showG('preview'); FV.filter = 'all'; showPv('frames'); fvGo(k); } });
 }
 document.addEventListener('click', (e) => { if (e.target.closest('[data-viewpath]')) viewPath(); });
-function bindNotes(box, st, tips) {
-  if (!box) return;
-  const fail = (e) => { $('asResult').innerHTML = `<div class="err">${esc(e.message)}</div>`; };
+function bindNotes(box, st, tips, assisted) {
+  const el = (id) => box.querySelector('#' + id);  // the same step can show twice on a phone
+  const fail = (e) => { box.innerHTML = `<div class="err">${esc(e.message)}</div>`; };
   const ask = (i, spec, run) => {  // the in-page confirmation under the note's buttons
     box.querySelectorAll('.note-confirm').forEach((c) => { c.hidden = true; c.innerHTML = ''; });
     const c = box.querySelector(`[data-confirm="${i}"]`); if (!c) return;
-    if ($('cpStopped')) $('cpStopped').hidden = true;
+    if (el('cpStopped')) el('cpStopped').hidden = true;
     c.innerHTML = confirmHtml(spec); c.hidden = false;
     c.querySelector('[data-nc=yes]').addEventListener('click', run);
     c.querySelector('[data-nc=no]').addEventListener('click', () => { c.hidden = true; c.innerHTML = ''; });
@@ -1874,20 +1919,20 @@ function bindNotes(box, st, tips) {
     () => {
       Object.entries(a.apply).forEach(([k, v]) => setOpt(k, v, a.short.toLowerCase()));
       renderRun();  // the step's options show the new values
-      runStages(rerun).catch(fail);
+      runStages(rerun, assisted).catch(fail);
     });
   }));
   const card = tips.findIndex((a) => a.plain);
-  $('cpContinue')?.addEventListener('click', () => {
+  el('cpContinue')?.addEventListener('click', () => {
     const next = heldBack(st); if (!next.length) return;
     ask(card, { title: 'Continue with these cameras?', yes: 'Continue',
       rows: [['Runs', esc(steps(next))], ['Time', esc(timeFor(next))]], warning: tips[card].plain.impact },
-    () => { runStages(next).then(() => goPage(next[0])).catch(fail); });
+    () => { runStages(next, assisted).then(() => goPage(next[0])).catch(fail); });
   });
-  $('cpStop')?.addEventListener('click', () => {
+  el('cpStop')?.addEventListener('click', () => {
     box.querySelectorAll('.note-confirm').forEach((c) => { c.hidden = true; c.innerHTML = ''; });
     AS.cpStopped = st; asSave();
-    $('cpStopped').hidden = false;
+    el('cpStopped').hidden = false;
   });
 }
 function renderLastSteps() {  // the finished run's sub-steps with their times, read from its log
@@ -1959,7 +2004,7 @@ function setMode(m, remember = true) {
 function modeFor(name) {
   let m = null;
   try { m = localStorage.getItem('mg.mode.' + name); } catch {}
-  return m || (wsState?.done?.frames ? 'manual' : 'assisted');
+  return m || (wsState?.done?.frames && !phone.on ? 'manual' : 'assisted');
 }
 const modeHint = renderRunBar;
 const openAssist = async () => { await loadAdvice(); renderRun(); };
@@ -1999,6 +2044,7 @@ function layoutG() {
   // the place step borrows the 3D view only while the Preview is hidden
   if (curPage() === 'place') { if (isShown('run')) renderRun(); else unmountPlace(); }
   if (isShown('preview') && pvMode === 'frames') fvOpen();
+  mobile?.tabs();
 }
 $('splitChk').addEventListener('change', () => {
   split = $('splitChk').checked;
@@ -2016,6 +2062,7 @@ function showPv(m) {
   pvTabs.select(m);
   $('pvHint3d').hidden = m !== '3d'; $('pvHintFrames').hidden = m !== 'frames';
   if (m === 'frames') fvOpen();
+  mobile?.tabs();
 }
 function glimpseHtml() {  // the latest result, small, for the Run tab
   const w = scans.find((x) => x.name === current);
@@ -2373,7 +2420,8 @@ function renderBanner() {
 
 let lastLog = {}, lastFailure = null, logMode = 'live';
 async function refreshHistory() {
-  const hist = await api(`/api/workspaces/${current}/history`);
+  const name = current, hist = await api(`/api/workspaces/${name}/history`);
+  if (current !== name) return;
   lastLog = {}; lastFailure = null; lastDur = {};
   hist.forEach((h) => { if (h.log) lastLog[h.stage] = h.log; if (['ok', 'warning'].includes(h.status) && h.duration) lastDur[h.stage] = h.duration; });
   // The latest run attempt decides whether a failure banner is shown after a restart.
@@ -2383,7 +2431,8 @@ async function refreshHistory() {
     lastFailure = { stage: last.stage, status: last.status, exit_code: last.exit_code, log: last.log,
                     diagnostics: (last.diagnostics || []).filter((d) => d.level === 'error') };
   }
-  const tools = await api(`/api/workspaces/${current}/tool-logs`).catch(() => []);
+  const tools = await api(`/api/workspaces/${name}/tool-logs`).catch(() => []);
+  if (current !== name) return;
   $('history').innerHTML = hist.slice().reverse().map((h) => {
     const when = new Date(h.started * 1000).toLocaleString([], { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
     return `<div ${h.log ? `data-log="${h.log}"` : ''}><span class="muted">${when}</span><span>${h.stage}</span>
@@ -2525,7 +2574,8 @@ async function poll() {
     try {
       // One request feeds both the live log and the step trackers (which need every line).
       const since = logMode === 'live' ? Math.min(jobSince, trackSince) : trackSince;
-      const j = await api(`/api/workspaces/${current}/job?since=${since}`);
+      const name = current, j = await api(`/api/workspaces/${name}/job?since=${since}`);
+      if (current !== name) { setTimeout(poll, 0); return; }  // it answers for the scan left
       if (j.clock != null) clockSkew = j.clock - browserSod();
       if (j.next < trackSince) {             // a new run (or a server restart): start over
         liveTracks = {}; trackState = { stage: null }; trackSince = 0; jobSince = 0;
@@ -2535,7 +2585,7 @@ async function poll() {
       trackSince = j.next;
       if (logMode === 'live') { appendLog(j.log.slice(jobSince - since)); jobSince = j.next; }
       if (j.status === 'running' && j.log.length && !drawerOpen) $('logPip').hidden = false;
-      if (j.status === 'failed' && lastJobStatus === 'running') openDrawer(true);  // a failure: show what happened
+      if (j.status === 'failed' && lastJobStatus === 'running' && !phone.on) openDrawer(true);  // a failure: show what happened
       jobSnap = j.status ? j : null;
       $('topStatus').textContent = j.status === 'running' ? `running ${j.current}…` : j.status ? `last run: ${j.status}` : '';
       const doneKey = Object.entries(j.stages || {}).filter(([, v]) => v.status !== 'running' && v.status !== 'queued').map(([k]) => k).join();
@@ -2629,6 +2679,7 @@ addEventListener('keydown', (e) => { if (e.key === 'Escape') closeReplace(false)
 async function scanDeleted(name, list) {
   scans = list; updateScans(scans);
   if (name !== current) return;
+  if (phone.on) return mobile.home();
   const next = scans[0]?.name;
   if (next) await select(next);
   else { current = null; wsState = null; history.replaceState(null, '', location.pathname); location.reload(); }
@@ -2651,6 +2702,24 @@ await loadOptions();
 await refreshList();
 const initial = decodeURIComponent(location.hash.slice(1));
 const params = new URLSearchParams(location.search);
+// The phone's screens (phonescan.js) show this page's state with this page's functions
+mobile = phoneScan({
+  get current() { return current; }, get state() { return wsState; }, get job() { return jobSnap; }, get scans() { return scans; },
+  get assist() { return AS; }, get choices() { return asChoices; }, get mode() { return runMode; }, get sel() { return RO.sel; },
+  get failure() { return jobSnap?.failure || lastFailure; }, get lastDur() { return lastDur; }, get tracks() { return liveTracks; },
+  get tab() { return gtab === 'run' ? 'progress' : pvMode === 'frames' ? 'photos' : '3d'; },
+  info: AS_INFO, minutes: STEP_MIN, paths: { mvs: MVS_PATH, vggt: VGGT_PATH }, warns: warn,
+  api, select, deselect, refreshList, refreshState, pages, curPage, goPage, pageLabel, pageState, tickStage, stageAdvice, stageResult,
+  timeFor, noteHtml, dur, viewSteps, trackLines, say: (html) => upToast(html, true),
+  showTab(t) { if (t !== 'progress') showPv(t === 'photos' ? 'frames' : '3d'); showG(t === 'progress' ? 'run' : 'preview'); },
+  relayout: () => { layoutG(); if (current) renderRun(); },
+  runStages: (stages) => runStages(stages, true),
+  choose(key, v) { AS[key] = v; asApplyChoices(); renderRun(); },
+  elapsed(st) {  // seconds a running step has taken, on the server's clock when its log says when it started
+    const t0 = liveTracks[st]?.steps.find((s) => s.t0 != null)?.t0, j = jobSnap?.stages?.[st];
+    return t0 != null ? daySpan(t0, nowSod()) : j?.start ? Math.max(0, Date.now() / 1000 - j.start) : 0;
+  },
+});
 // deep links (help page, screenshots): ?tab=run|preview &pv=3d|frames &pane=pipeline|log|outputs (= open=export) &open=export|assist|orient
 if (params.get('tab')) gtab = params.get('tab');
 if (params.get('pv')) pvMode = params.get('pv');
@@ -2658,7 +2727,8 @@ if (params.get('pane') === 'outputs') { gtab = 'preview'; pvMode = '3d'; }  // a
 else if (params.get('pane') === 'log') openDrawer(true);
 layoutG(); showPv(pvMode);
 if (!initial) setMode('assisted', false);
-(initial ? select(initial) : Promise.resolve()).then(async () => {
+const deep = ['tab', 'pv', 'pane', 'page', 'open'].some((k) => params.get(k));
+(phone.on ? mobile.boot(initial, deep) : initial ? select(initial) : Promise.resolve()).then(async () => {
   if (params.get('pane') === 'pipeline') { RO.page = 'overview'; setMode('manual', false); }
   if (params.get('page')) goPage(params.get('page'));
   if (params.get('open') === 'export' || params.get('pane') === 'outputs') { showG('preview'); showPv('3d'); openExport(current); }
