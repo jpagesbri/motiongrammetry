@@ -276,7 +276,8 @@ def _export_target(out: str | None) -> tuple[Path, bool]:
 def cmd_ui(a: argparse.Namespace) -> int:
     from .web.server import serve
 
-    serve(Path(a.root), a.host, a.port)
+    names = [n.strip() for n in os.environ.get("MG_ALLOW_HOSTS", "").split(",") if n.strip()]
+    serve(Path(a.root), a.host, a.port, [*names, *a.allow_host])
     return 0
 
 
@@ -407,6 +408,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--root", default="workspaces", help="folder holding one sub-folder per workspace")
     sp.add_argument("--host", default="127.0.0.1")
     sp.add_argument("--port", type=int, default=8765)
+    sp.add_argument("--allow-host", action="append", default=[], metavar="NAME",
+                    help="also answer when opened as NAME, e.g. your computer's private name my-pc.example.ts.net behind "
+                    "`tailscale serve` (repeatable; also MG_ALLOW_HOSTS, comma-separated)")
     sp.set_defaults(fn=cmd_ui)
     return p
 

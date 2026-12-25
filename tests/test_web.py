@@ -1,8 +1,12 @@
 """Web UI server: workspace lifecycle, preview endpoints, validation and path safety."""
 
+import errno
+import http.client
 import json
 import os
 import re
+import shutil
+import socket
 import struct
 import threading
 import time
@@ -10,11 +14,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 
 import numpy as np
 import pycolmap
 import pytest
 
+from motiongrammetry.web import server as web_server
 from motiongrammetry.web.server import App, make_handler
 from motiongrammetry.workspace import Workspace
 from test_geometry import _orbit_reconstruction
@@ -1222,8 +1228,6 @@ def _put_video(base, scan, name, data, replace=False):
 
 def test_a_video_is_replaced_only_when_confirmed(server):
     """An upload used to replace a scan's video without asking (#25)."""
-    from pathlib import Path
-
     base, app = server
     call(base + "/api/workspaces", "POST", {"name": "r"})
     status, body = _put_video(base, "r", "first.mp4", b"a" * 1000)
@@ -1309,3 +1313,124 @@ def test_editor_checks_and_sanitizes_meshes(server, monkeypatch):
     assert info["after"]["pillow_faces"] == 0 and info["after"]["bowtie_vertices"] == 0 and info["after"]["holes"] == 0
     assert len(F) == info["faces_out"]
     assert len(o3d.io.read_triangle_mesh(str(ws.mesh / "custom" / "mesh_clean.ply")).triangles) == len(f)  # not saved
+
+
+# ---------------------------------------------------------------- requests from other websites
+def _request(base, method="GET", path="/api/workspaces", headers=(), body=b"", host="127.0.0.1:8765"):
+    """One request with exactly these headers (Host given apart: None sends none)."""
+    c = http.client.HTTPConnection(base.removeprefix("http://"), timeout=10)
+    c.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
+    for k, v in [("Host", host)] * (host is not None) + list(headers):
+        c.putheader(k, v)
+    if body or method in ("POST", "PUT"):
+        c.putheader("Content-Length", str(len(body)))
+    c.endheaders(body or None)
+    r = c.getresponse()
+    out = r.status, r.headers, r.read().decode()
+    c.close()
+    return out
+
+
+@pytest.fixture()
+def named_server(tmp_path):
+    """A server that also answers as my-pc.example.ts.net."""
+    app = App(tmp_path / "root")
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app, ["My-PC.example.ts.net."]))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{httpd.server_address[1]}", app
+    httpd.shutdown()
+
+
+@pytest.mark.parametrize("host, ok", [
+    ("localhost", True), ("LOCALHOST:9000", True), ("localhost.", True), ("127.0.0.1:1", True), ("[::1]:8765", True), ("[::1]", True),
+    ("192.0.2.7:8765", True), ("[2001:DB8::7]", True),  # an address can't be rebound: --host 0.0.0.0 on a LAN
+    ("my-pc.example.ts.net", True), ("MY-PC.Example.ts.net.:443", True),
+    ("evil.example", False), ("localhost.evil.example", False), ("my-pc.example.ts.net.evil.example", False),
+    ("other.example.ts.net", False), ("127.0.0.1.evil.example", False), ("", False), (None, False), ("::1", False),
+    ("[::1", False), ("a b", False), ("localhost:80:80", False), ("user@localhost", False), ("<script>", False),
+])
+def test_only_this_computers_names_and_the_allowed_ones_are_answered(named_server, host, ok):
+    base, _ = named_server
+    for path in ("/api/workspaces", "/"):
+        assert _request(base, path=path, host=host)[0] == (200 if ok else 403)
+
+
+def test_a_refused_host_is_told_how_to_allow_it_and_never_as_html(named_server):
+    base, _ = named_server
+    status, headers, text = _request(base, path="/", host="their-pc.example.ts.net:443")
+    assert status == 403 and headers["Content-Type"].startswith("text/plain") and headers["X-Content-Type-Options"] == "nosniff"
+    assert "./install.sh --allow-host their-pc.example.ts.net\n" in text and "mg ui --allow-host their-pc.example.ts.net " in text
+    assert "MG_ALLOW_HOSTS=their-pc.example.ts.net" in text
+    status, headers, text = _request(base, host="their-pc.example.ts.net")
+    assert "--allow-host their-pc.example.ts.net" in json.loads(text)["error"]
+    for bad in ("<script>alert(1)</script>", "$(reboot)", "a;reboot"):  # not a name: not repeated in a command to copy
+        assert bad not in _request(base, path="/", host=bad)[2]
+    for method in ("HEAD", "DELETE", "OPTIONS"):  # every request, also those the app has no use for
+        assert _request(base, method, host="evil.example")[0] == 403
+
+
+@pytest.mark.parametrize("host, headers, ok", [
+    ("127.0.0.1:8765", {}, True),  # curl, scripts
+    ("127.0.0.1:8765", {"Origin": "http://127.0.0.1:8765"}, True),
+    ("[::1]:8765", {"Origin": "http://[::1]:8765"}, True),
+    ("my-pc.example.ts.net", {"Origin": "https://my-pc.example.ts.net"}, True),  # behind a proxy that adds HTTPS
+    ("my-pc.example.ts.net:443", {"Origin": "https://my-pc.example.ts.net"}, True),
+    ("my-pc.example.ts.net:8443", {"Origin": "https://my-pc.example.ts.net:8443"}, True),
+    ("localhost", {"Origin": "http://localhost", "Sec-Fetch-Site": "same-origin"}, True),
+    ("127.0.0.1:8765", {"Sec-Fetch-Site": "same-origin"}, True),
+    ("127.0.0.1:8765", {"Sec-Fetch-Site": "none"}, True),
+    ("127.0.0.1:8765", {"Origin": "https://evil.example"}, False),
+    ("127.0.0.1:8765", {"Origin": "null"}, False),
+    ("127.0.0.1:8765", {"Origin": ""}, False),
+    ("127.0.0.1:8765", {"Origin": "http://127.0.0.1:9000"}, False),  # another app on this computer
+    ("127.0.0.1:8765", {"Origin": "http://127.0.0.1"}, False),
+    ("127.0.0.1:8765", {"Origin": "http://localhost:8765"}, False),
+    ("my-pc.example.ts.net", {"Origin": "https://my-pc.example.ts.net:8443"}, False),
+    ("127.0.0.1:8765", {"Origin": "chrome-extension://127.0.0.1:8765"}, False),
+    ("127.0.0.1:8765", {"Sec-Fetch-Site": "cross-site"}, False),
+    ("127.0.0.1:8765", {"Sec-Fetch-Site": "same-site"}, False),
+])
+def test_changes_are_taken_only_from_the_apps_own_pages(named_server, host, headers, ok):
+    base, app = named_server
+    status, _, text = _request(base, "POST", headers=headers.items(), body=b'{"name": "s"}', host=host)
+    assert status == (201 if ok else 403), text
+    assert (app.root / "s").exists() == ok
+    if not ok:
+        assert "another website" in json.loads(text)["error"]
+        app.set_meta(Workspace(app.root / "v"))
+        assert _request(base, "PUT", "/api/workspaces/v/video?name=a.mp4", headers.items(), b"x", host)[0] == 403
+        assert os.listdir(app.root / "v" / ".ui") == ["meta.json"]
+        assert _request(base, headers=headers.items(), host=host)[0] == 200  # reading: the browser keeps the answer from them
+
+
+def test_a_refused_upload_is_answered_before_its_body(server):
+    """Neither read nor waited for: only the headers are sent here."""
+    base, app = server
+    app.set_meta(Workspace(app.root / "v"))
+    for headers, status in (("Host: evil.example", b"403"), ("Host: 127.0.0.1\r\nOrigin: null", b"403")):
+        with socket.create_connection(("127.0.0.1", int(base.rsplit(":", 1)[1])), timeout=10) as s:
+            s.sendall(f"PUT /api/workspaces/v/video?name=a.mp4 HTTP/1.1\r\n{headers}\r\nContent-Length: {10 ** 17}\r\n"
+                      "Expect: 100-continue\r\n\r\n".encode())
+            answer = b"".join(iter(lambda: s.recv(4096), b""))
+        assert answer.startswith(b"HTTP/1.1 " + status) and b"100 Continue" not in answer
+
+
+def test_every_response_closes_its_connection(server):
+    base, _ = server
+    for method, path in (("GET", "/"), ("GET", "/api/none"), ("DELETE", "/"), ("GET", "/vendor/three/build/three.module.js")):
+        assert _request(base, method, path)[1].get_all("Connection") == ["close"]
+
+
+def test_ui_takes_allowed_hosts_from_flags_and_environment(monkeypatch, tmp_path):
+    from motiongrammetry import cli
+
+    got = {}
+    monkeypatch.setattr(web_server, "serve", lambda root, host, port, allow_hosts: got.update(hosts=allow_hosts))
+    monkeypatch.setenv("MG_ALLOW_HOSTS", " one.example ,, two.example")
+    a = cli.build_parser().parse_args(["ui", "--root", str(tmp_path), "--allow-host", "a.example", "--allow-host", "b.example"])
+    assert a.fn(a) == 0 and got["hosts"] == ["one.example", "two.example", "a.example", "b.example"]
+    for bad in ("https://my-pc.example.ts.net", "my-pc:8765", "*.example.ts.net", "a/b", "", "-x.example", "a..b"):
+        with pytest.raises(ValueError, match="not a host name to allow"):
+            make_handler(App(tmp_path), [bad])
+
+

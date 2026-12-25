@@ -11,12 +11,15 @@
 # Settings are remembered (in DATA/.env): later runs and `update` reuse them; flags change them.
 # Options: --gpu auto|nvidia|none  --data DIR  --workspaces DIR  --videos DIR  --port N
 #          --with-vggt / --without-vggt  --accept-vggt-license
+#          --allow-host NAME (also answer when opened as NAME, e.g. my-pc.example.ts.net behind
+#          `tailscale serve`; repeatable, added to the remembered ones; `--allow-host none` forgets them)
 #          --image NAME  --build (rebuild the image)  --no-open  --yes (no questions)
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # empty = not given: the remembered value, else the default
 cmd=up gpu="" data="$HOME/motiongrammetry" workspaces="" videos="" port="" image="" vggt=""
+allow_given=()  # --allow-host, in order
 build=0 open_ui=1 yes=0 accept_vggt=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -27,6 +30,7 @@ while [ $# -gt 0 ]; do
     --videos) videos="$2"; shift ;;
     --port) port="$2"; shift ;;
     --image) image="$2"; shift ;;
+    --allow-host) allow_given+=("$2"); shift ;;
     --with-vggt) vggt=1 ;;
     --without-vggt) vggt=0 ;;
     --accept-vggt-license) accept_vggt=1 ;;
@@ -81,6 +85,14 @@ vggt_given=$([ -n "$vggt" ] && echo 1 || echo 0)
 vggt="${vggt:-$(saved MG_VGGT)}"; vggt="${vggt:-0}"
 vggt_accepted="$(saved MG_VGGT_ACCEPTED)"
 gpu_wanted="$gpu"
+allow_hosts="$(saved MG_ALLOW_HOSTS)"
+host_re='^[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?(\.[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?)*\.?$'
+for h in ${allow_given[@]+"${allow_given[@]}"}; do
+  if [ "$h" = none ]; then allow_hosts=""; continue; fi
+  [[ "$h" =~ $host_re && "$h" != *[![:ascii:]]* ]] || die "--allow-host takes a name such as my-pc.example.ts.net (no https://, port or path), not '$h'"
+  h="$(printf '%s' "${h%.}" | tr 'A-Z' 'a-z')"
+  case ",$allow_hosts," in *",$h,"*) ;; *) allow_hosts="${allow_hosts:+$allow_hosts,}$h" ;; esac
+done
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$here/../pyproject.toml" | head -1)"
 build() {  # build() TITLE docker-build-args...: the full log goes to DATA/build.log, its end shown on failure
   local title="$1"; shift
@@ -208,6 +220,7 @@ MG_PORT=$port
 MG_DATA=$data
 MG_WORKSPACES=$workspaces
 MG_VIDEOS=$videos
+MG_ALLOW_HOSTS=$allow_hosts
 EOF
 
 bold "Start"
@@ -221,5 +234,6 @@ url="http://127.0.0.1:$port"
 for _ in $(seq 60); do curl -fs "$url/api/options" >/dev/null 2>&1 && break; sleep 1; done
 curl -fs "$url/api/options" >/dev/null 2>&1 || die "it did not come up: docker/install.sh logs"
 ok "motiongrammetry $version is running at $url"
+[ -z "$allow_hosts" ] || ok "it also answers as: ${allow_hosts//,/, }"
 echo "    stop: docker/install.sh stop · logs: docker/install.sh logs · rebuild after an update: docker/install.sh update"
 if [ "$open_ui" = 1 ]; then (xdg-open "$url" || open "$url") >/dev/null 2>&1 || true; fi
