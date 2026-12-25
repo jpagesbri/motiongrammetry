@@ -48,6 +48,8 @@ mg ui --allow-host my-pc.example.ts.net   # also opened as that name (repeatable
   put: the views say `touch-action: none`, and everywhere else a finger can only scroll (`pan-x pan-y`), so
   a pinch or a double tap never zooms the page. `phone.js` does the same for browsers told to zoom anyway,
   and limits the viewport's scale, which brings back a page that opens zoomed.
+- **Pull down to reload** (`phone.js`): the browser's own needs a page that scrolls, and this one is fixed.
+  It starts on the top bar or on anything scrolled to its top, never on the 3D view, a photo or a window.
 - **On the home screen** (`static/app.webmanifest`, `static/app-*.png`): every page links the manifest, so a
   phone's browser can install the app and open it without its own bars (`display: standalone`). There is no
   service worker: Chrome asks for none, and the app is of no use without the computer. On a phone the page's

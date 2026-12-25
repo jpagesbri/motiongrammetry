@@ -46,6 +46,47 @@ for (const type of ['touchstart', 'gesturestart']) document.addEventListener(typ
 const viewport = document.querySelector('meta[name=viewport]'), asWritten = viewport.content;
 onPhone((on) => { viewport.content = asWritten + (on ? ', maximum-scale=1, user-scalable=no' : ''); });
 
+// ---------------------------------------------------------------- pull down to reload
+// The browser's own needs a page that scrolls, and here the page is fixed (phone.css), so that its bars stay
+// on the screen: this one works in the browser and from the home screen. It starts on the top bar, or on
+// anything that is scrolled to its top; not where a finger does something else, nor with a window open.
+const PULL = 90;  // px to pull before letting go reloads
+const BUSY = '.view, .fv-stage, .mp-panel, .strip, input[type=range]';
+let pull = null, ring = null;
+const atTop = (el) => { for (; el; el = el.parentElement) if (el.scrollTop > 0) return false; return true; };
+function pullEnd(go) {
+  if (!pull) return;
+  const ready = pull.on && pull.d >= PULL;
+  pull = null;
+  if (!ring) return;
+  ring.classList.remove('drag');
+  if (!(go && ready)) { ring.classList.remove('ready'); ring.style.setProperty('--pull', 0); return; }
+  ring.classList.add('go');
+  location.reload();
+  setTimeout(() => { ring.classList.remove('go', 'ready'); ring.style.setProperty('--pull', 0); }, 3000);  // you chose to stay (an upload asks)
+}
+document.addEventListener('touchstart', (e) => {
+  if (e.touches.length > 1) return pullEnd(false);
+  const el = e.target instanceof Element ? e.target : null, t = e.touches[0];
+  if (phone.on && el && !windowOpen() && !el.closest(BUSY) && atTop(el)) pull = { x: t.clientX, y: t.clientY, el, d: 0, on: false };
+}, { passive: true });
+document.addEventListener('touchmove', (e) => {
+  if (!pull) return;
+  const dx = e.touches[0].clientX - pull.x, dy = e.touches[0].clientY - pull.y;
+  if (!pull.on) {
+    if (Math.hypot(dx, dy) < 10) return;
+    if (dy < 2 * Math.abs(dx) || !atTop(pull.el)) { pull = null; return; }  // up or sideways: a scroll or a swipe
+    pull.on = true;
+    ring ||= document.body.appendChild(Object.assign(document.createElement('div'), { className: 'mp-pull' }));
+    ring.setAttribute('aria-hidden', 'true'); ring.classList.add('drag');
+  }
+  pull.d = Math.max(0, dy);
+  ring.style.setProperty('--pull', Math.min(1.25, pull.d / PULL));
+  ring.classList.toggle('ready', pull.d >= PULL);
+}, { passive: true });
+document.addEventListener('touchend', () => pullEnd(true), { passive: true });
+document.addEventListener('touchcancel', () => pullEnd(false), { passive: true });
+
 // ---------------------------------------------------------------- the top bar
 let bar = null, spec = { title: '', back: null, menu: () => [] };
 
