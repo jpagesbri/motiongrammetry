@@ -98,13 +98,9 @@ def test_run_validation(server):
 def test_upload_sets_video(server):
     base, _ = server
     call(base + "/api/workspaces", "POST", {"name": "u"})
-    req = urllib.request.Request(base + "/api/workspaces/u/video?name=clip.mp4", data=b"x" * 3_000_000, method="PUT")
-    with urllib.request.urlopen(req) as r:
-        meta = json.loads(r.read())["meta"]
-    assert meta["video"].endswith("clip.mp4")
-    from pathlib import Path
-
-    assert Path(meta["video"]).stat().st_size == 3_000_000
+    status, body = _put_video(base, "u", "clip.mp4", b"x" * 3_000_000)
+    assert status == 200 and body["meta"]["video"].endswith("clip.mp4")
+    assert Path(body["meta"]["video"]).stat().st_size == 3_000_000
 
 
 def test_outputs_older_than_their_inputs_are_stale(tmp_path):
@@ -1194,7 +1190,7 @@ def test_the_scan_is_chosen_from_the_top_bar_on_every_page(server):
     # what the Scan page's left bar offered lives in the chooser: the list, New scan, Duplicate, Delete
     for text in ["+ New scan…", "'Duplicate…'", "'Delete…'", "Upload video…", "include SfM / MVS results", "Delete for good"]:
         assert text in chooser, text
-    for call_ in ["post('/api/workspaces', body)", "/duplicate`", "/delete`", "/size`", "/video?name="]:
+    for call_ in ["post('/api/workspaces', body)", "/duplicate`", "/delete`", "/size`", "/video/remove`"]:
         assert call_ in chooser, call_
     assert "Escape" in chooser and "ArrowDown" in chooser  # keyboard
     pages = {}
@@ -1268,13 +1264,13 @@ def test_delete_a_scan_needs_its_name_and_no_run(server, tmp_path):
 
 
 def _put_video(base, scan, name, data, replace=False):
-    url = f"{base}/api/workspaces/{scan}/video?name={name}" + ("&replace=1" if replace else "")
-    req = urllib.request.Request(url, data=data, method="PUT")
-    try:
-        with urllib.request.urlopen(req) as r:
-            return r.status, json.loads(r.read())
-    except urllib.error.HTTPError as e:
-        return e.code, json.loads(e.read())
+    """A whole upload, as the page does it: the scan's state, or the refusal."""
+    from test_upload_pieces import put, start
+
+    status, body = start(base, scan, name, data, replace=replace)
+    if status == 200:
+        status, body = put(base, scan, body["key"], 0, data)
+    return call(f"{base}/api/workspaces/{scan}/state") if status == 200 else (status, body)
 
 
 def test_a_video_is_replaced_only_when_confirmed(server):
@@ -1449,19 +1445,20 @@ def test_changes_are_taken_only_from_the_apps_own_pages(named_server, host, head
     if not ok:
         assert "another website" in json.loads(text)["error"]
         app.set_meta(Workspace(app.root / "v"))
-        assert _request(base, "PUT", "/api/workspaces/v/video?name=a.mp4", headers.items(), b"x", host)[0] == 403
+        for method, path in (("PUT", "/upload?key=" + "k" * 20 + "&offset=0"), ("POST", "/upload"), ("POST", "/upload/discard"), ("POST", "/video/remove")):
+            assert _request(base, method, "/api/workspaces/v" + path, headers.items(), b"x", host)[0] == 403
         assert os.listdir(app.root / "v" / ".ui") == ["meta.json"]
         assert _request(base, headers=headers.items(), host=host)[0] == 200  # reading: the browser keeps the answer from them
 
 
-def test_a_refused_upload_is_answered_before_its_body(server):
+def test_a_refused_piece_is_answered_before_its_body(server):
     """Neither read nor waited for: only the headers are sent here."""
     base, app = server
     app.set_meta(Workspace(app.root / "v"))
     for headers, status in (("Host: evil.example", b"403"), ("Host: 127.0.0.1\r\nOrigin: null", b"403"),
-                            ("Host: 127.0.0.1", b"507")):
+                            ("Host: 127.0.0.1", b"404")):  # no upload was started
         with socket.create_connection(("127.0.0.1", int(base.rsplit(":", 1)[1])), timeout=10) as s:
-            s.sendall(f"PUT /api/workspaces/v/video?name=a.mp4 HTTP/1.1\r\n{headers}\r\nContent-Length: {10 ** 17}\r\n"
+            s.sendall(f"PUT /api/workspaces/v/upload?key={'k' * 20}&offset=0 HTTP/1.1\r\n{headers}\r\nContent-Length: {10 ** 17}\r\n"
                       "Expect: 100-continue\r\n\r\n".encode())
             answer = b"".join(iter(lambda: s.recv(4096), b""))
         assert answer.startswith(b"HTTP/1.1 " + status) and b"100 Continue" not in answer
@@ -1484,83 +1481,6 @@ def test_ui_takes_allowed_hosts_from_flags_and_environment(monkeypatch, tmp_path
     for bad in ("https://my-pc.example.ts.net", "my-pc:8765", "*.example.ts.net", "a/b", "", "-x.example", "a..b"):
         with pytest.raises(ValueError, match="not a host name to allow"):
             make_handler(App(tmp_path), [bad])
-
-
-# ---------------------------------------------------------------- uploads: space, and failures on the way
-def _disk(monkeypatch, free):
-    usage = shutil.disk_usage("/")
-    monkeypatch.setattr(web_server.shutil, "disk_usage", lambda p: usage._replace(free=free))
-
-
-def test_an_upload_that_would_not_fit_is_refused_with_the_numbers(server, monkeypatch):
-    base, app = server
-    call(base + "/api/workspaces", "POST", {"name": "d"})
-    assert _put_video(base, "d", "old.mp4", b"o" * 1000)[0] == 200
-    reserve = web_server.UPLOAD_RESERVE
-    _disk(monkeypatch, reserve + 5000)
-    assert call(base + "/api/upload-check?size=5000") == (200, {"ok": True, "error": None, "need": reserve + 5000, "free": reserve + 5000})
-    status, r = call(base + "/api/upload-check?size=5001&scan=d")
-    assert status == 200 and not r["ok"] and r["need"] == reserve + 5001
-    # replacing needs the whole size too: the old video stays until the new one is complete
-    status, body = _put_video(base, "d", "new.mp4", b"n" * 5001, replace=True)
-    assert status == 507 and body["error"] == r["error"]
-    assert "1.1 GB needed (5 kB for the video and 1.1 GB to process it), 1.1 GB free" in body["error"]
-    assert sorted(os.listdir(app.root / "d" / ".ui")) == ["meta.json", "old.mp4"]
-    assert _put_video(base, "d", "new.mp4", b"n" * 5000, replace=True)[0] == 200
-
-
-def test_an_upload_without_a_size_never_becomes_an_empty_video(server):
-    base, app = server
-    call(base + "/api/workspaces", "POST", {"name": "z"})
-    status, body = _put_video(base, "z", "a.mp4", b"")
-    assert status == 400 and "empty" in body["error"]
-    assert not call(base + "/api/upload-check?size=0")[1]["ok"]
-    for length in ([], [("Transfer-Encoding", "chunked")], [("Content-Length", "-5")], [("Content-Length", "x")]):
-        c = http.client.HTTPConnection(base.removeprefix("http://"), timeout=10)
-        c.putrequest("PUT", "/api/workspaces/z/video?name=a.mp4")
-        for h in length:
-            c.putheader(*h)
-        c.endheaders()
-        assert c.getresponse().status == 411
-        c.close()
-    assert os.listdir(app.root / "z" / ".ui") == ["meta.json"]
-
-
-@pytest.mark.parametrize("name", ["old.mp4", "new.mp4"])  # also over the same name
-@pytest.mark.parametrize("failure", ["cut", "reset", "full"])
-def test_a_failed_upload_leaves_the_old_video_and_no_part_file(server, monkeypatch, failure, name):
-    base, app = server
-    call(base + "/api/workspaces", "POST", {"name": "f"})
-    assert _put_video(base, "f", "old.mp4", b"o" * 1000)[0] == 200
-    ui = app.root / "f" / ".ui"
-    if failure == "full":
-        def full(self, n):
-            raise OSError(errno.ENOSPC, "No space left on device")
-        real = web_server.App.upload
-        monkeypatch.setattr(web_server.App, "upload", lambda self, ws, nm, length, read, rep: real(self, ws, nm, length, lambda n: full(self, n), rep))
-        status, body = _put_video(base, "f", name, b"n" * 1000, replace=True)
-        assert status == 507 and "filled up" in body["error"]
-    else:
-        s = socket.create_connection(("127.0.0.1", int(base.rsplit(":", 1)[1])), timeout=10)
-        s.sendall(f"PUT /api/workspaces/f/video?name={name}&replace=1 HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 5000000\r\n\r\n".encode()
-                  + b"n" * 100_000)
-        _until(lambda: list(ui.glob("*.part")))  # it is being received
-        if failure == "cut":
-            s.shutdown(socket.SHUT_WR)
-            assert b"cut short" in b"".join(iter(lambda: s.recv(4096), b""))
-        else:  # RST, as a phone that changes network
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
-        s.close()
-        _until(lambda: not list(ui.glob("*.part")))
-    assert sorted(os.listdir(ui)) == ["meta.json", "old.mp4"] and (ui / "old.mp4").read_bytes() == b"o" * 1000
-    assert call(base + "/api/workspaces/f/state")[1]["meta"]["video"] == str(ui / "old.mp4")
-
-
-def _until(condition, seconds=10):
-    end = time.monotonic() + seconds
-    while not condition():
-        assert time.monotonic() < end, "timed out"
-        time.sleep(0.01)
 
 
 # ---------------------------------------------------------------- a duplicate's video
@@ -1664,7 +1584,8 @@ def test_nothing_is_removed_when_an_old_duplicate_cannot_get_its_video(server, m
     status, body = _put_video(base, "orig", "new.mp4", b"new", replace=True)
     assert status == 400 and "'dup'" in body["error"]
     assert (src.root / ".ui" / "clip.mp4").read_bytes() == kept and _stored(src) == ".ui/clip.mp4"
-    assert sorted(os.listdir(src.root / ".ui")) == ["clip.mp4", "meta.json"]
+    # the new one is all here: kept, to be finished once the other scan can have its own
+    assert sorted(os.listdir(src.root / ".ui")) == ["clip.mp4", "meta.json", "upload.json", "upload.part"]
     assert os.listdir(dup.root / ".ui") == ["meta.json"]
     if problem != "unreadable":
         assert _stored(dup) == stored

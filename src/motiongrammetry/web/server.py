@@ -9,9 +9,11 @@ Preview data is served in the raw SfM frame together with one 4x4 "scene" transf
 (cameras, sparse/dense points, raw/clean/textured mesh) overlays exactly:
 
   GET  /api/workspaces                      list
-  POST /api/workspaces                      {"name", "video_path"} -> create
-  PUT  /api/workspaces/<ws>/video?name=f    raw upload body -> video file (&replace=1: the scan has one already);
-                                            507 when it would not fit with UPLOAD_RESERVE left for processing
+  POST /api/workspaces                      {"name", "video_path"} -> create ({"name", "upload"}: with its upload)
+  POST /api/workspaces/<ws>/upload          start, continue or finish sending its video; PUT: a piece of it;
+                                            POST .../upload/discard (all in uploads.py). 507 when the video would
+                                            not fit with UPLOAD_RESERVE left for processing
+  POST /api/workspaces/<ws>/video/remove    {"video": <file name>} -> only the uploaded video goes, results stay
   GET  /api/upload-check?size=N[&scan=<ws>] would an upload of N bytes be taken: {"ok", "error", "need", "free"};
                                             the pages ask before they create a scan or send anything
   GET  /api/workspaces/<ws>/state           stages, manifest, frames, layers (and which are outdated)
@@ -30,7 +32,8 @@ Preview data is served in the raw SfM frame together with one 4x4 "scene" transf
   POST /api/workspaces/<ws>/duplicate       {"name", "reconstruction": bool} -> copy to try other settings
                                             (an uploaded video becomes the copy's own: a hard link)
   GET  /api/workspaces/<ws>/size            bytes on disk, what deleting frees, the video if it lives outside the
-                                            scan, and the scans that keep this one's video (video_kept_for)
+                                            scan, the scans that keep this one's video (video_kept_for), and its
+                                            uploaded video: size, what removing it frees, who else has it (video)
   POST /api/workspaces/<ws>/delete          {"confirm": <name>} -> the scan's folder and everything in it
                                             (scans that use its video get their own first)
   GET  /edit                                sculpt / paint editor (static/edit.html)
@@ -54,7 +57,7 @@ Preview data is served in the raw SfM frame together with one 4x4 "scene" transf
                                             warnings its runs pause on
   GET  /<name>.js, /<name>.css             shared page modules and styles (static/viewcube.js, topbar.js, scanchooser.js,
                                             scrollbar.js, modes.js, export.js, projection.js, navigation.js, pagehelp.js,
-                                            icons.js, topbar.css, scrollbar.css, modes.css, export.css, pagehelp.css,
+                                            icons.js, upload.js, topbar.css, scrollbar.css, modes.css, export.css, pagehelp.css,
                                             notes.js, notes.css, camerapath.js, viewsettings.js, viewsettings.css)
   GET  /app.webmanifest, /app-*.png         the app's name, colours and icons, for a phone's home screen
   GET  /vendor/<path>                       bundled three.js and three-mesh-bvh (static/vendor)
@@ -78,13 +81,11 @@ what is left of a refused request's body can never be read as the next request.
 
 from __future__ import annotations
 
-import errno
 import ipaddress
 import json
 import logging
 import os
 import re
-import secrets
 import shutil
 import signal
 import struct
@@ -102,6 +103,7 @@ import numpy as np
 from .. import exports
 from ..diagnostics import EXIT_CANCELLED, EXIT_GATE, EXIT_PREFLIGHT
 from ..workspace import RAW_MESH, STAGES, UPSTREAM, Workspace
+from .uploads import PART, RECORD, UPLOAD_RESERVE, Refused, Uploads  # noqa: F401
 
 log = logging.getLogger(__name__)
 
@@ -111,8 +113,7 @@ NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 # What a duplicate copies per stage. Frames and masks always; the reconstruction on request.
 STAGE_DIRS = {"frames": ["frames"], "mask": ["masks"], "sfm": ["colmap", "dense"], "mvs": ["mvs"], "vggt": ["vggt"]}
 LAYOUT_PREVIOUS = ".layout-previous"  # in mesh/custom/: the texture layout the last rebuild replaced
-UPLOAD_RESERVE = 1 << 30  # disk space an upload must leave free, for processing the video (1 GiB)
-UI_FILES = {"meta.json", "last_run.log", "preview.jpg", "cache", "exports", "layout-preview"}  # .ui/'s own names
+UI_FILES = {"meta.json", "last_run.log", "preview.jpg", "cache", "exports", "layout-preview", PART, RECORD}  # .ui/'s own names
 
 # Progress patterns found in stage output (mg logging, COLMAP glog, OpenMVS).
 PROGRESS = [
@@ -121,14 +122,6 @@ PROGRESS = [
     re.compile(r"Processed file \[(\d+)/(\d+)\]"),
     re.compile(r"Matching block \[(\d+)/\d+, (\d+)/\d+\]"),
 ]
-
-
-class Refused(Exception):
-    """A request turned down with a status of its own (the other errors: see Handler._guard)."""
-
-    def __init__(self, status: HTTPStatus, message: str):
-        super().__init__(message)
-        self.status = status
 
 
 # ---- who may talk to the server ---------------------------------------------------------------
@@ -213,11 +206,6 @@ class Access:
         elif (headers.get("Sec-Fetch-Site") or "").strip().lower() in ("cross-site", "same-site"):
             return other
         return None
-
-
-def _size(n: float) -> str:
-    """As the pages write sizes: 2.1 GB, 340 MB, 12 kB."""
-    return next((f"{n / d:.{p}f} {u}" for d, p, u in ((1e9, 1, "GB"), (1e6, 0, "MB"), (1e3, 0, "kB")) if n >= d), f"{n} bytes")
 
 
 class Job:
@@ -407,7 +395,8 @@ class App:
         self.root.mkdir(parents=True, exist_ok=True)
         self.jobs: dict[str, Job] = {}
         self.cache_lock = threading.Lock()
-        self.video_lock = threading.RLock()  # while videos change hands: duplicate, replace, delete
+        self.video_lock = threading.RLock()  # while videos change hands: duplicate, replace, remove, delete, a run starts
+        self.uploads = Uploads(self)
 
     # ---- workspaces -------------------------------------------------------------------
     def job(self, ws: Workspace) -> Job | None:
@@ -458,6 +447,7 @@ class App:
         frames = m.get("frames", {}).get("keyframes")
         pv = ws.root / ".ui" / "preview.jpg"
         hist = ws.history()
+        own = self.own_video(ws)
         return {
             "preview": pv.stat().st_mtime if pv.exists() else (0 if ws.frames.is_dir() and any(ws.frames.glob("*.jpg")) else None),
             "frames": frames,
@@ -469,7 +459,13 @@ class App:
             "last_stage": hist[-1]["stage"] if hist else None,
             "stale": self.stale(ws),
             "new_video": self.new_video(ws),
+            "video_size": own.stat().st_size if own else None,  # an uploaded one, stored in the scan
+            **self._upload_state(ws),
         }
+
+    def _upload_state(self, ws: Workspace) -> dict:
+        """The unfinished upload, or the one that was removed because nobody continued it (uploads.py)."""
+        return {"upload": self.uploads.info(ws), "upload_removed": self.meta(ws).get("upload_removed")}
 
     def new_video(self, ws: Workspace) -> bool:
         """The uploaded video is newer than the keyframes: it replaced the one they were made from."""
@@ -515,6 +511,7 @@ class App:
             "layers_outdated": self.layers_outdated(ws),  # layer -> why it is outdated (no key: up to date)
             "stale": self.stale(ws),
             "new_video": self.new_video(ws),  # another video was uploaded since the keyframes were made
+            **self._upload_state(ws),
             "upstream": ws.upstream(),  # UPSTREAM, with SfM's inputs as it ran here (masks with mask_sfm)
             "disk": self.disk(ws),
             "print_check": exports.print_check(ws),  # the last 3D-print export's report, per version
@@ -578,12 +575,17 @@ class App:
                 out.append((other, p))
         return out
 
+    @staticmethod
+    def free_name(ws: Workspace, name: str) -> Path:
+        """Where to put a video called ``name`` in the scan's .ui/, with a number when that is taken."""
+        ui, name = ws.root / ".ui", Path(name)
+        ui.mkdir(exist_ok=True)
+        names = [name.name, *(f"{name.stem}-{i}{name.suffix}" for i in range(2, 1000))]
+        return ui / next(n for n in names if n not in UI_FILES and not os.path.lexists(ui / n))
+
     def _give_video(self, ws: Workspace, src: Path) -> str:
         """An entry of its own for the video ``src`` in the scan's .ui/, under a free name; what to store."""
-        ui = ws.root / ".ui"
-        ui.mkdir(exist_ok=True)
-        names = [src.name, *(f"{src.stem}-{i}{src.suffix}" for i in range(2, 1000))]
-        dst = ui / next(n for n in names if n not in UI_FILES and not os.path.lexists(ui / n))
+        dst = self.free_name(ws, src.name)
         _link_or_copy(src.resolve(), dst)
         return str(dst.relative_to(ws.root))
 
@@ -609,17 +611,11 @@ class App:
             log.info("scan %s now has its own %s (it used %s's)", other.root.name, rel, ws.root.name)
         return [other.root.name for other, _ in users]
 
-    def upload_check(self, size: int, ws: Workspace | None = None) -> dict:
-        """Whether an uploaded video of ``size`` bytes would be taken: it has to fit with UPLOAD_RESERVE to
-        spare. A replaced video doesn't count as free: it stays until the new one is complete."""
-        free, need = shutil.disk_usage(ws.root if ws else self.root).free, size + UPLOAD_RESERVE
-        error = None
-        if size <= 0:
-            error = "the video file is empty"
-        elif need > free:
-            error = (f"not enough disk space on the computer: {_size(need)} needed ({_size(size)} for the video and "
-                     f"{_size(UPLOAD_RESERVE)} to process it), {_size(free)} free. Nothing was uploaded.")
-        return {"ok": error is None, "error": error, "need": need, "free": free}
+    def own_video(self, ws: Workspace) -> Path | None:
+        """The video that was uploaded into this scan, if it has one: a file in its .ui/. Any other is a file of
+        yours that the scan only refers to: never removed."""
+        p = self._video_in(self.meta(ws).get("video"), ws)
+        return p if p and p.parent == ws.root / ".ui" and p.is_file() and not p.is_symlink() else None
 
     def _may_take_video(self, ws: Workspace, replace: bool) -> str | None:
         """A scan's video is replaced only when asked (replace: the page asked you), never while a run may
@@ -627,46 +623,53 @@ class App:
         old = self.meta(ws).get("video")
         if old and not replace:
             raise FileExistsError(f"scan {ws.root.name!r} already has a video ({Path(old).name}): replacing it needs confirming")
-        self._editable(ws)
+        self._not_running(ws)
         return old
 
-    def upload(self, ws: Workspace, name: str, length: int, read, replace: bool = False) -> None:
-        """Take a video of ``length`` bytes from ``read(n)`` as the scan's. It is written aside first, so
-        whatever goes wrong on the way leaves the old video whole and no partial file."""
-        self._may_take_video(ws, replace)
-        fits = self.upload_check(length, ws)
-        if not fits["ok"]:
-            raise Refused(HTTPStatus.INSUFFICIENT_STORAGE if length > 0 else HTTPStatus.BAD_REQUEST, fits["error"])
-        dst = ws.root / ".ui" / (Path(name).name or "video.mp4")
-        dst.parent.mkdir(exist_ok=True)
-        # a name of its own: a phone that lost the connection may start again while this one still waits
-        tmp = dst.with_name(f"{dst.name}.{secrets.token_hex(4)}.part")
-        try:
-            with open(tmp, "wb") as f:
-                left = length
-                while left:
-                    chunk = read(min(left, 1 << 20))
-                    if not chunk:
-                        raise ValueError("the upload was cut short: the video is unchanged")
-                    f.write(chunk)
-                    left -= len(chunk)
-            with self.video_lock:
-                old = self._may_take_video(ws, replace)  # again: an upload takes minutes
-                prev = (ws.root / old).resolve() if old else None
-                if prev and prev.parent != (ws.root / ".ui").resolve():
-                    prev = None  # a video elsewhere: never touched
-                self._keep_video_for_others(ws, [p for p in (prev, dst) if p])
-                tmp.replace(dst)
-                self.set_meta(ws, video=str(dst.relative_to(ws.root)))
-                if prev and prev != dst.resolve():
-                    prev.unlink(missing_ok=True)
-        except OSError as e:
-            if e.errno in (errno.ENOSPC, errno.EDQUOT):
-                raise Refused(HTTPStatus.INSUFFICIENT_STORAGE,
-                              "the computer's disk filled up during the upload: the video is unchanged") from e
-            raise
-        finally:
-            tmp.unlink(missing_ok=True)
+    def _not_running(self, ws: Workspace) -> None:
+        job = self.jobs.get(ws.root.name)
+        if job and job.status == "running":
+            raise RuntimeError("a run is using this scan: wait until it ends, or stop it first")
+
+    def video_info(self, ws: Workspace) -> dict | None:
+        """The uploaded video: its size, what removing it frees, and the scans that have the same one."""
+        p = self.own_video(ws)
+        if not p:
+            return None
+        st = p.stat()
+        others = {other.root.name for other, _ in self._users_of_video(ws, [p])}  # they get a link before it goes
+        for other in self._scans():
+            if other.root != ws.root and (q := self.own_video(other)) and q.samefile(p):
+                others.add(other.root.name)
+        alone = self._alone([p])
+        frees = 0 if others or st.st_nlink > 1 else st.st_blocks * 512 if alone is None else alone[0]
+        return {"name": p.name, "bytes": st.st_size, "frees": frees, "frees_exact": alone is not None or not frees,
+                "also_in": sorted(others)}
+
+    def remove_video(self, ws: Workspace, name: str) -> dict:
+        """Remove only the scan's uploaded video (``name``: the one you were shown). What was made from it stays."""
+        with self.video_lock:
+            p = self.own_video(ws)
+            if not p:
+                raise ValueError("this scan has no uploaded video to remove: one chosen by its path stays where it is")
+            if p.name != name:
+                raise RuntimeError(f"the scan has another video now ({p.name})")
+            self._not_running(ws)
+            if self.uploads.get(ws):
+                raise RuntimeError("a video is being uploaded into this scan: finish that upload or discard it first")
+            if not self.stage_status(ws)["frames"] or self.new_video(ws):
+                raise RuntimeError("no keyframes were made from this video yet: run the first step before removing it")
+            info = self.video_info(ws)
+            self._keep_video_for_others(ws, [p])
+            stored = json.loads((ws.root / ".ui" / "meta.json").read_text())["video"]
+            self.set_meta(ws, video=None, video_removed=p.name)
+            try:
+                p.unlink()
+            except OSError:
+                self.set_meta(ws, video=stored, video_removed=None)
+                raise
+        log.info("scan %s: removed its video %s (%.1f MB)", ws.root.name, name, info["bytes"] / 1e6)
+        return info
 
     def duplicate(self, ws: Workspace, name: str, reconstruction: bool = False) -> Workspace:
         """Copy a workspace's finished inputs so other settings or VGGT can be tried without
@@ -726,22 +729,27 @@ class App:
                 if st.st_nlink > 1 or (st.st_dev, st.st_ino) in kept:
                     kept_files.append(os.path.join(d, n))
                     kept_blocks += st.st_blocks * 512
-        frees, exact = blocks - kept_blocks, False
-        if shutil.which("btrfs"):
-            try:
-                r = subprocess.run(["btrfs", "filesystem", "du", "-s", "--raw", str(ws.root), *kept_files],
-                                   capture_output=True, text=True, timeout=60)
-                rows = [x.split(maxsplit=3) for x in r.stdout.strip().splitlines()[1:]] if r.returncode == 0 else []
-                if len(rows) == 1 + len(kept_files) and all(len(c) == 4 and c[1].isdigit() for c in rows):
-                    alone = [int(c[1]) for c in rows]  # Total, Exclusive, Set shared, path
-                    frees, exact = max(0, alone[0] - sum(alone[1:])), True
-            except (OSError, subprocess.TimeoutExpired):
-                pass
+        alone = self._alone([ws.root, *kept_files])
+        frees = blocks - kept_blocks if alone is None else max(0, alone[0] - sum(alone[1:]))
         video = self.meta(ws).get("video")
         outside = video if video and not (ws.root / video).resolve().is_relative_to(ws.root.resolve()) else None
-        return {"path": str(ws.root), "bytes": total, "files": files, "frees": frees, "frees_exact": exact,
+        return {"path": str(ws.root), "bytes": total, "files": files, "frees": frees, "frees_exact": alone is not None,
                 "shared": max(0, blocks - frees), "video_outside": outside,
-                "video_kept_for": [other.root.name for other, _ in users]}
+                "video_kept_for": [other.root.name for other, _ in users], "video": self.video_info(ws)}
+
+    @staticmethod
+    def _alone(paths: list) -> list[int] | None:
+        """How many bytes of each path no other file on the disk shares, where btrfs can say."""
+        if not shutil.which("btrfs"):
+            return None
+        try:
+            r = subprocess.run(["btrfs", "filesystem", "du", "-s", "--raw", *map(str, paths)],
+                               capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        rows = [x.split(maxsplit=3) for x in r.stdout.strip().splitlines()[1:]] if r.returncode == 0 else []
+        ok = len(rows) == len(paths) and all(len(c) == 4 and c[1].isdigit() for c in rows)
+        return [int(c[1]) for c in rows] if ok else None  # Total, Exclusive, Set shared, path
 
     def delete(self, ws: Workspace, confirm: str) -> dict:
         """Remove a scan's folder and everything in it (keyframes, masks, reconstruction, meshes,
@@ -756,6 +764,7 @@ class App:
         with self.video_lock:
             info = self.size(ws)
             self._keep_video_for_others(ws)
+            self.uploads._stop(ws)
             shutil.rmtree(ws.root)
         self.jobs.pop(name, None)
         log.info("deleted scan %s (%d files, %.1f MB)", name, info["files"], info["bytes"] / 1e6)
@@ -806,23 +815,26 @@ class App:
 
     def run(self, ws: Workspace, stages: list[str], options: dict, pause_on: list[str] | None = None) -> Job:
         name = ws.root.name
-        if name in self.jobs and self.jobs[name].status == "running":
-            raise RuntimeError("a run is already in progress for this scan")
         bad = [s for s in stages if s not in STAGES]
         if bad or not stages:
             raise ValueError(f"unknown stages {bad}")
         stages = [s for s in STAGES if s in stages]  # canonical order
         video = self.meta(ws).get("video")
         if "frames" in stages and not (video and Path(video).exists()):
-            raise ValueError("this workspace has no video")
+            raise ValueError("this scan's video was removed: film again or upload one to make keyframes from it"
+                             if self.meta(ws).get("video_removed") and not video else "this scan has no video yet")
         from ..options import resolve
 
         resolve({k: v for k, v in options.items() if k != "preset"}, options.get("preset"))  # raises on bad input
         if not isinstance(pause_on or [], list) or not all(isinstance(c, str) for c in pause_on or []):
             raise ValueError("pause_on must be a list of warning codes")
-        job = Job(ws, stages, options, video, pause_on)
-        self.jobs[name] = job
-        return job
+        with self.video_lock:  # a video is not removed or replaced between the look at it and the run
+            if name in self.jobs and self.jobs[name].status == "running":
+                raise RuntimeError("a run is already in progress for this scan")
+            if "frames" in stages and self.meta(ws).get("video") != video:
+                raise RuntimeError("the scan's video changed just now: try again")
+            self.jobs[name] = Job(ws, stages, options, video, pause_on)
+            return self.jobs[name]
 
     def check(self, ws: Workspace, stages: list[str], options: dict) -> dict:
         from .. import checks
@@ -1411,12 +1423,12 @@ def make_handler(app: App, allow_hosts=()):
                 self.send_header("Connection", "close")
             super().end_headers()
 
-        def _take(self, n: int) -> bytes:
-            """Up to n bytes of the request's body."""
+        def _take(self, n: int, some: bool = False) -> bytes:
+            """Up to n bytes of the request's body. ``some``: what there is, as soon as there is any."""
             if self._expects:
                 self._expects = False
                 self.wfile.write(b"HTTP/1.1 100 Continue\r\n\r\n")
-            data = self.rfile.read(min(n, self._left))
+            data = (self.rfile.read1 if some else self.rfile.read)(min(n, self._left))
             self._left -= len(data)
             return data
 
@@ -1518,7 +1530,7 @@ def make_handler(app: App, allow_hosts=()):
             except FileNotFoundError as e:
                 self._json({"error": f"not available yet: {e}"}, HTTPStatus.NOT_FOUND)
             except Refused as e:
-                self._json({"error": str(e)}, e.status)
+                self._json({"error": str(e), **e.info}, e.status)
             except FileExistsError as e:
                 self._json({"error": str(e)}, HTTPStatus.CONFLICT)
             except (ValueError, RuntimeError) as e:
@@ -1587,7 +1599,7 @@ def make_handler(app: App, allow_hosts=()):
                 return self._json(app.list())
             if parts == ["api", "upload-check"]:
                 scan = q.get("scan", [""])[0]
-                return self._json(app.upload_check(int(q.get("size", ["0"])[0]), app.ws(scan) if scan else None))
+                return self._json(app.uploads.check(int(q.get("size", ["0"])[0]), app.ws(scan) if scan else None))
             if parts == ["api", "options"]:
                 from ..options import as_json
                 from ..presets import PRESETS
@@ -1651,11 +1663,13 @@ def make_handler(app: App, allow_hosts=()):
                 name = body.get("name", "")
                 if not NAME_RE.match(name):
                     raise ValueError("name: letters, digits, '.', '_' or '-' only")
-                if (app.root / name).exists():
+                if (app.root / name).exists() and not body.get("upload"):  # with one it may be the same request again
                     raise ValueError(f"scan {name!r} already exists")
                 video = body.get("video_path")
                 if video and not Path(video).expanduser().is_file():
                     raise ValueError(f"no such video: {video}")
+                if body.get("upload"):
+                    return self._json(app.uploads.create(name, body["upload"]), HTTPStatus.CREATED)
                 ws = Workspace(app.root / name)
                 if video:
                     app.set_meta(ws, video=str(Path(video).expanduser().resolve()))
@@ -1689,8 +1703,14 @@ def make_handler(app: App, allow_hosts=()):
                         return self._json(inspect_request(self._raw()))
                     data, info = run(q.get("kind", [""])[0], self._raw(), app.clean_input(ws))
                     return self._binary(data, info)
+            if len(parts) == 5 and parts[:2] == ["api", "workspaces"] and parts[3:] == ["upload", "discard"]:
+                return self._json(app.uploads.discard(app.ws(parts[2]), self._body().get("id", "")))
+            if len(parts) == 5 and parts[:2] == ["api", "workspaces"] and parts[3:] == ["video", "remove"]:
+                return self._json(app.remove_video(app.ws(parts[2]), self._body().get("video", "")))
             if len(parts) == 4 and parts[:2] == ["api", "workspaces"]:
                 ws = app.ws(parts[2])
+                if parts[3] == "upload":
+                    return self._json(app.uploads.begin(ws, self._body()))
                 if parts[3] == "preview":
                     return self._json(app.save_preview(ws, self._raw()))
                 if parts[3] == "export":
@@ -1719,12 +1739,15 @@ def make_handler(app: App, allow_hosts=()):
 
         def _put(self):
             parts, q = self._route()
-            if len(parts) == 4 and parts[:2] == ["api", "workspaces"] and parts[3] == "video":
-                ws = app.ws(parts[2])
+            if len(parts) == 4 and parts[:2] == ["api", "workspaces"] and parts[3] == "upload":
+                ws, offset = app.ws(parts[2]), q.get("offset", [""])[0]
                 if not re.fullmatch("[0-9]{1,18}", (self.headers.get("Content-Length") or "").strip()):
-                    raise Refused(HTTPStatus.LENGTH_REQUIRED, "the upload doesn't say how big the video is (Content-Length)")
-                app.upload(ws, q.get("name", ["video.mp4"])[0], self._left, self._take, q.get("replace", [""])[0] == "1")
-                return self._json(app.state(ws))
+                    raise Refused(HTTPStatus.LENGTH_REQUIRED, "the piece doesn't say how big it is (Content-Length)")
+                if not re.fullmatch("[0-9]{1,18}", offset):
+                    raise ValueError("a piece has to say its offset")
+                self.connection.settimeout(60)  # a phone that went away without a word
+                return self._json(app.uploads.piece(ws, q.get("key", [""])[0], int(offset), self._left,
+                                                    lambda n: self._take(n, some=True), self.connection))
             raise KeyError(self.path)
 
     return Handler
@@ -1736,6 +1759,7 @@ def serve(root: Path, host: str = "127.0.0.1", port: int = 8765, allow_hosts=())
     own = [host] if host and ":" not in host else []  # an IPv6 --host is an address: always allowed
     httpd = ThreadingHTTPServer((host, port), make_handler(app, [*own, *allow_hosts]))
     httpd.daemon_threads = True
+    app.uploads.keep_swept()
     print(f"motiongrammetry UI on http://{host}:{port}  (workspaces in {app.root})", flush=True)
     try:
         httpd.serve_forever()
