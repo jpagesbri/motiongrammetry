@@ -465,7 +465,15 @@ class App:
             "custom": (ws.mesh / "custom" / "mesh_clean.ply").exists() or (ws.mesh / "custom" / "textured.ply").exists(),
             "last_run": hist[-1]["started"] + (hist[-1].get("duration") or 0) if hist else None,
             "last_status": hist[-1]["status"] if hist else None,
+            "last_stage": hist[-1]["stage"] if hist else None,
+            "stale": self.stale(ws),
+            "new_video": self.new_video(ws),
         }
+
+    def new_video(self, ws: Workspace) -> bool:
+        """The uploaded video is newer than the keyframes: it replaced the one they were made from."""
+        made, video = ws.output_mtime("frames"), self._video_in(self.meta(ws).get("video"), ws)
+        return bool(made and video and video.is_file() and video.stat().st_mtime > made + 1.0)
 
     def stage_status(self, ws: Workspace) -> dict[str, bool]:
         return {
@@ -505,6 +513,7 @@ class App:
             "layers": self.layers(ws),  # which exist, outdated or not
             "layers_outdated": self.layers_outdated(ws),  # layer -> why it is outdated (no key: up to date)
             "stale": self.stale(ws),
+            "new_video": self.new_video(ws),  # another video was uploaded since the keyframes were made
             "upstream": ws.upstream(),  # UPSTREAM, with SfM's inputs as it ran here (masks with mask_sfm)
             "disk": self.disk(ws),
             "print_check": exports.print_check(ws),  # the last 3D-print export's report, per version
