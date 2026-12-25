@@ -473,7 +473,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { projection } from '/projection.js';
 import { navigation } from '/navigation.js';
-import { mountTopbar, setScan, updateScans, uploadVideo, thumbUrl, pageLabel as topPageLabel } from '/topbar.js';
+import { mountTopbar, setScan, updateScans, checkUpload, uploadVideo, uploadNewScan, thumbUrl, pageLabel as topPageLabel } from '/topbar.js';
 import { modeControl } from '/modes.js';
 import { openExport, exportHooks } from '/export.js';
 import { pageHelp, hint, inText } from '/pagehelp.js';
@@ -1656,20 +1656,12 @@ function asStart(main) {
     const file = $('asFile').files[0]; if (!file) return;
     const name = ($('asName').value.trim() || file.name.replace(/\.[^.]+$/, '')).replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 60);
     try {
-      await api('/api/workspaces', { method: 'POST', body: JSON.stringify({ name }) });
-      const prog = $('asProg'); prog.hidden = false;
-      await new Promise((ok, bad) => {
-        const xhr = new XMLHttpRequest();
-        xhr.open('PUT', `/api/workspaces/${name}/video?name=${encodeURIComponent(file.name)}`);
-        xhr.upload.onprogress = (e) => { if (e.lengthComputable) prog.value = e.loaded / e.total; };
-        xhr.onload = () => (xhr.status < 300 ? ok() : bad(new Error(JSON.parse(xhr.responseText).error)));
-        xhr.onerror = () => bad(new Error('upload failed'));
-        xhr.send(file);
-      });
+      $('asErr').textContent = '';
+      await uploadNewScan(name, file, (f) => { if ($('asProg')) { $('asProg').hidden = false; $('asProg').value = f; } });
       try { localStorage.setItem('mg.mode.' + name, runMode); } catch {}
       await select(name);
       goPage('subject');
-    } catch (e) { $('asErr').textContent = e.message; }
+    } catch (e) { if ($('asErr')) { $('asErr').textContent = e.message; $('asProg').hidden = true; $('asFile').value = ''; } }
   });
 }
 function asApplyChoices() {
@@ -2581,6 +2573,7 @@ function upToast(html, close) {
 $('upload').addEventListener('change', async () => {
   const file = $('upload').files[0], name = uploadTo; if (!file || !name) return;
   try {
+    await checkUpload(file, name);
     if (name !== current) await select(name);
     let replace = false;
     if (wsState?.meta?.video) {

@@ -1407,7 +1407,8 @@ def test_a_refused_upload_is_answered_before_its_body(server):
     """Neither read nor waited for: only the headers are sent here."""
     base, app = server
     app.set_meta(Workspace(app.root / "v"))
-    for headers, status in (("Host: evil.example", b"403"), ("Host: 127.0.0.1\r\nOrigin: null", b"403")):
+    for headers, status in (("Host: evil.example", b"403"), ("Host: 127.0.0.1\r\nOrigin: null", b"403"),
+                            ("Host: 127.0.0.1", b"507")):
         with socket.create_connection(("127.0.0.1", int(base.rsplit(":", 1)[1])), timeout=10) as s:
             s.sendall(f"PUT /api/workspaces/v/video?name=a.mp4 HTTP/1.1\r\n{headers}\r\nContent-Length: {10 ** 17}\r\n"
                       "Expect: 100-continue\r\n\r\n".encode())
@@ -1432,6 +1433,83 @@ def test_ui_takes_allowed_hosts_from_flags_and_environment(monkeypatch, tmp_path
     for bad in ("https://my-pc.example.ts.net", "my-pc:8765", "*.example.ts.net", "a/b", "", "-x.example", "a..b"):
         with pytest.raises(ValueError, match="not a host name to allow"):
             make_handler(App(tmp_path), [bad])
+
+
+# ---------------------------------------------------------------- uploads: space, and failures on the way
+def _disk(monkeypatch, free):
+    usage = shutil.disk_usage("/")
+    monkeypatch.setattr(web_server.shutil, "disk_usage", lambda p: usage._replace(free=free))
+
+
+def test_an_upload_that_would_not_fit_is_refused_with_the_numbers(server, monkeypatch):
+    base, app = server
+    call(base + "/api/workspaces", "POST", {"name": "d"})
+    assert _put_video(base, "d", "old.mp4", b"o" * 1000)[0] == 200
+    reserve = web_server.UPLOAD_RESERVE
+    _disk(monkeypatch, reserve + 5000)
+    assert call(base + "/api/upload-check?size=5000") == (200, {"ok": True, "error": None, "need": reserve + 5000, "free": reserve + 5000})
+    status, r = call(base + "/api/upload-check?size=5001&scan=d")
+    assert status == 200 and not r["ok"] and r["need"] == reserve + 5001
+    # replacing needs the whole size too: the old video stays until the new one is complete
+    status, body = _put_video(base, "d", "new.mp4", b"n" * 5001, replace=True)
+    assert status == 507 and body["error"] == r["error"]
+    assert "1.1 GB needed (5 kB for the video and 1.1 GB to process it), 1.1 GB free" in body["error"]
+    assert sorted(os.listdir(app.root / "d" / ".ui")) == ["meta.json", "old.mp4"]
+    assert _put_video(base, "d", "new.mp4", b"n" * 5000, replace=True)[0] == 200
+
+
+def test_an_upload_without_a_size_never_becomes_an_empty_video(server):
+    base, app = server
+    call(base + "/api/workspaces", "POST", {"name": "z"})
+    status, body = _put_video(base, "z", "a.mp4", b"")
+    assert status == 400 and "empty" in body["error"]
+    assert not call(base + "/api/upload-check?size=0")[1]["ok"]
+    for length in ([], [("Transfer-Encoding", "chunked")], [("Content-Length", "-5")], [("Content-Length", "x")]):
+        c = http.client.HTTPConnection(base.removeprefix("http://"), timeout=10)
+        c.putrequest("PUT", "/api/workspaces/z/video?name=a.mp4")
+        for h in length:
+            c.putheader(*h)
+        c.endheaders()
+        assert c.getresponse().status == 411
+        c.close()
+    assert os.listdir(app.root / "z" / ".ui") == ["meta.json"]
+
+
+@pytest.mark.parametrize("name", ["old.mp4", "new.mp4"])  # also over the same name
+@pytest.mark.parametrize("failure", ["cut", "reset", "full"])
+def test_a_failed_upload_leaves_the_old_video_and_no_part_file(server, monkeypatch, failure, name):
+    base, app = server
+    call(base + "/api/workspaces", "POST", {"name": "f"})
+    assert _put_video(base, "f", "old.mp4", b"o" * 1000)[0] == 200
+    ui = app.root / "f" / ".ui"
+    if failure == "full":
+        def full(self, n):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        real = web_server.App.upload
+        monkeypatch.setattr(web_server.App, "upload", lambda self, ws, nm, length, read, rep: real(self, ws, nm, length, lambda n: full(self, n), rep))
+        status, body = _put_video(base, "f", name, b"n" * 1000, replace=True)
+        assert status == 507 and "filled up" in body["error"]
+    else:
+        s = socket.create_connection(("127.0.0.1", int(base.rsplit(":", 1)[1])), timeout=10)
+        s.sendall(f"PUT /api/workspaces/f/video?name={name}&replace=1 HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 5000000\r\n\r\n".encode()
+                  + b"n" * 100_000)
+        _until(lambda: list(ui.glob("*.part")))  # it is being received
+        if failure == "cut":
+            s.shutdown(socket.SHUT_WR)
+            assert b"cut short" in b"".join(iter(lambda: s.recv(4096), b""))
+        else:  # RST, as a phone that changes network
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        s.close()
+        _until(lambda: not list(ui.glob("*.part")))
+    assert sorted(os.listdir(ui)) == ["meta.json", "old.mp4"] and (ui / "old.mp4").read_bytes() == b"o" * 1000
+    assert call(base + "/api/workspaces/f/state")[1]["meta"]["video"] == str(ui / "old.mp4")
+
+
+def _until(condition, seconds=10):
+    end = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < end, "timed out"
+        time.sleep(0.01)
 
 
 # ---------------------------------------------------------------- models are not sent again unchanged

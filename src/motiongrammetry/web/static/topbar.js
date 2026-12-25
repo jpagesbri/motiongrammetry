@@ -13,7 +13,7 @@
 import '/scrollbar.js';
 import { initChooser, chooserScan } from '/scanchooser.js';
 import { openExport } from '/export.js';
-export { updateScans, uploadVideo, thumbUrl } from '/scanchooser.js';
+export { updateScans, checkUpload, uploadVideo, uploadNewScan, thumbUrl } from '/scanchooser.js';
 
 export const PAGES = [
   { id: 'scan', label: 'Scan', href: '/', title: 'run the pipeline on a scan, preview it and export it' },
