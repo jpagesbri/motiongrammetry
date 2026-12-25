@@ -103,7 +103,7 @@ import numpy as np
 from .. import exports
 from ..diagnostics import EXIT_CANCELLED, EXIT_GATE, EXIT_PREFLIGHT
 from ..workspace import RAW_MESH, STAGES, UPSTREAM, Workspace
-from .uploads import PART, RECORD, UPLOAD_RESERVE, Refused, Uploads  # noqa: F401
+from .uploads import PART, RECORD, UPLOAD_RESERVE, Refused, Uploads, remove_tree  # noqa: F401
 
 log = logging.getLogger(__name__)
 
@@ -411,7 +411,7 @@ class App:
     def ws(self, name: str) -> Workspace:
         if not NAME_RE.match(name) or not (self.root / name).is_dir():
             raise KeyError(name)
-        return Workspace(self.root / name)
+        return Workspace(self.root / name, create=False)
 
     def meta(self, ws: Workspace) -> dict:
         p = ws.root / ".ui" / "meta.json"
@@ -431,14 +431,19 @@ class App:
 
     def list(self) -> list[dict]:
         out = []
-        for d in sorted(self.root.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
+        for d in sorted(self.root.iterdir(), key=lambda p: p.stat().st_mtime if p.exists() else 0, reverse=True):
             # Only folders that are workspaces (made by the UI or by `mg` on the command line).
             if d.is_dir() and NAME_RE.match(d.name) and ((d / ".ui").is_dir() or (d / "manifest.json").exists()):
-                ws = Workspace(d)
-                job = self.job(ws)
-                out.append({"name": d.name, "video": self.meta(ws).get("video"),
-                            "stages": self.stage_status(ws), "job": job.status if job else None,
-                            **self._summary(ws)})
+                try:
+                    ws = Workspace(d, create=False)
+                    job = self.job(ws)
+                    out.append({"name": d.name, "video": self.meta(ws).get("video"),
+                                "stages": self.stage_status(ws), "job": job.status if job else None,
+                                **self._summary(ws)})
+                except FileNotFoundError:
+                    if d.is_dir():
+                        raise
+                    # deleted while it was being read: not in the list
         return out
 
     def _summary(self, ws: Workspace) -> dict:
@@ -555,7 +560,7 @@ class App:
         return p if tail[:2] == (ws.root.name, ".ui") and p.is_file() else None
 
     def _scans(self) -> list[Workspace]:
-        return [Workspace(d) for d in sorted(self.root.iterdir()) if (d / ".ui" / "meta.json").is_file()]
+        return [Workspace(d, create=False) for d in sorted(self.root.iterdir()) if (d / ".ui" / "meta.json").is_file()]
 
     def _users_of_video(self, ws: Workspace, files: list[Path] | None = None) -> list[tuple[Workspace, Path]]:
         """Other scans whose stored video is a file inside this one (``files``: one of these), with that file:
@@ -765,7 +770,7 @@ class App:
             info = self.size(ws)
             self._keep_video_for_others(ws)
             self.uploads._stop(ws)
-            shutil.rmtree(ws.root)
+            remove_tree(ws.root)
         self.jobs.pop(name, None)
         log.info("deleted scan %s (%d files, %.1f MB)", name, info["files"], info["bytes"] / 1e6)
         return {"deleted": name, **info}
@@ -861,8 +866,7 @@ class App:
     # ---- preview data ---------------------------------------------------------------------
     def _cached(self, ws: Workspace, key: str, sources: list[Path], build) -> Path:
         """Build a derived file once per change of its sources."""
-        cache = ws.root / ".ui" / "cache"
-        cache.mkdir(parents=True, exist_ok=True)
+        cache = ws.folder(".ui", "cache")
         stamp = "-".join(str(int(p.stat().st_mtime_ns)) for p in sources if p.exists())
         out = cache / key
         tag = cache / f"{key}.stamp"
@@ -1142,8 +1146,7 @@ class App:
 
         self._editable(ws)
         pos, tri, col = decode_mesh(data)
-        c = ws.mesh / "custom"
-        c.mkdir(parents=True, exist_ok=True)
+        c = ws.folder("mesh", "custom")
         mesh = o3d.geometry.TriangleMesh(o3d.utility.Vector3dVector(pos),
                                          o3d.utility.Vector3iVector(tri.astype(np.int32)))
         mesh.vertex_colors = o3d.utility.Vector3dVector(col / 255.0)
@@ -1174,7 +1177,7 @@ class App:
         if source != "custom":
             if not (ws.mesh / "textured.ply").exists():
                 raise FileNotFoundError("textured.ply")
-            c.mkdir(parents=True, exist_ok=True)
+            ws.folder("mesh", "custom")
             for old in list(c.glob("textured*")):
                 old.unlink()
             for p in [ws.mesh / "textured.ply", *ws.mesh.glob("textured*.png")]:
@@ -1218,7 +1221,7 @@ class App:
         if body.get("preview") == "image":  # a quick look at the new texture, nothing saved
             look = ws.root / ".ui" / "layout-preview"
             shutil.rmtree(look, ignore_errors=True)
-            look.mkdir(parents=True)
+            ws.folder(".ui", look.name)
             try:
                 out = atlas.relayout(src, look / "look.ply", angle, min_size, seams=seams, preview=1024)
                 png = base64.b64encode((look / "look0.png").read_bytes()).decode()
@@ -1252,11 +1255,11 @@ class App:
         c, info = ws.mesh / "custom", self.custom_info(ws)
         work, prev = c / ".layout", c / LAYOUT_PREVIOUS
         shutil.rmtree(work, ignore_errors=True)
-        work.mkdir(parents=True)
+        ws.folder("mesh", "custom", work.name)
         try:
             out = make(work / "textured.ply")
             shutil.rmtree(prev, ignore_errors=True)  # keep what it replaces: one step back
-            prev.mkdir(parents=True)
+            ws.folder("mesh", "custom", prev.name)
             if info["texture"]:
                 for p in [*c.glob("textured*"), c / "model.glb"]:
                     if p.exists():

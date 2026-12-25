@@ -322,6 +322,8 @@ the image with that version, and the About page and `mg --version` show it.
 
 ### Fixed
 
+- A deleted scan no longer comes back as an empty one, its name taken, when a page was still reading it; and a
+  picture being made at that moment no longer stops the deletion halfway.
 - **The page's keys after closing the help or Export window**: the help window opened with the `?`
   key, or the Export window opened from a scan's ⋯ menu, left the focus on its hidden ✕ when closed
   with Esc, and kept every key from the page until a click (the editor's tool keys, Ctrl+Z, `W`, the
