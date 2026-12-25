@@ -91,7 +91,8 @@ def test_replacing_with_a_video_that_does_not_fit_says_so_before_asking(page, ap
 def test_an_upload_refused_after_all_leaves_no_empty_scan(page, app, small):
     """The disk filled between the question and the upload."""
     open_page(page, "scan")
-    page.route("**/video?*", lambda r: r.fulfill(status=507, json={"error": "not enough disk space: just now"}))
+    page.route("**/api/workspaces", lambda r: r.fulfill(status=507, json={"error": "not enough disk space: just now"})
+               if r.request.method == "POST" else r.continue_())
     before = scans(app)
     new_scan(page)
     page.locator("#scUpload").set_input_files(small)

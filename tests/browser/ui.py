@@ -62,6 +62,15 @@ def frames_drawn(page: Page, n: int = 2) -> None:
     page.evaluate("(n) => new Promise((done) => { const f = () => (--n ? requestAnimationFrame(f) : done()); requestAnimationFrame(f); })", n)
 
 
+def network(page: Page, *, up: int = -1, offline: bool = False) -> None:
+    """The browser's connection, as this page has it: `up` bytes per second to the server, or none at all.
+    What was on its way when it goes offline fails, as on a phone; the bytes that arrived did arrive."""
+    cdp = page.__dict__.setdefault("_net", None) or page.context.new_cdp_session(page)
+    page.__dict__["_net"] = cdp
+    cdp.send("Network.enable")
+    cdp.send("Network.emulateNetworkConditions", {"offline": offline, "latency": 0, "downloadThroughput": -1, "uploadThroughput": up})
+
+
 def undo_count(page: Page) -> int:
     return int(re.search(r"(\d+)(?:/\d+)? undo", page.locator("#status").inner_text()).group(1))
 

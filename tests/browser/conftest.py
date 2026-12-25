@@ -48,9 +48,36 @@ def pytest_collection_modifyitems(items):
 # ---------------------------------------------------------------- the app
 @dataclass
 class Server:
-    url: str
+    """`mg ui` over `root`. A test can kill it and start it again, on the same port."""
+    port: int
+    log: Path
     root: Path       # the scans it serves
     template: Path   # pristine copies, put back before each test
+    proc: subprocess.Popen | None = None
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def start(self) -> None:
+        with open(self.log, "a") as log:
+            self.proc = subprocess.Popen([sys.executable, "-m", "motiongrammetry.cli", "ui", "--root", str(self.root), "--port", str(self.port)],
+                                         stdout=log, stderr=subprocess.STDOUT, env={**os.environ, "PYTHONUNBUFFERED": "1"})
+        deadline = time.monotonic() + 60
+        while True:  # up when it answers; the start takes about a second (imports)
+            if self.proc.poll() is not None:
+                raise RuntimeError(f"mg ui exited ({self.proc.returncode}):\n{self.log.read_text()}")
+            try:
+                self.get("/api/workspaces")
+                return
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.1)
+
+    def kill(self) -> None:
+        self.proc.kill()
+        self.proc.wait()
 
     def reset(self) -> None:
         for p in self.root.iterdir():
@@ -80,39 +107,28 @@ def mg_server(tmp_path_factory):
     build_scans(template)
     root.mkdir()
     port = _free_port()
-    log = open(base / "server.log", "w")
-    proc = subprocess.Popen([sys.executable, "-m", "motiongrammetry.cli", "ui", "--root", str(root), "--port", str(port)],
-                            stdout=log, stderr=subprocess.STDOUT, env={**os.environ, "PYTHONUNBUFFERED": "1"})
-    server = Server(f"http://127.0.0.1:{port}", root, template)
+    server = Server(port, base / "server.log", root, template)
     server.reset()
     try:
-        deadline = time.monotonic() + 60
-        while True:  # up when it answers; the start takes about a second (imports)
-            if proc.poll() is not None:
-                raise RuntimeError(f"mg ui exited ({proc.returncode}):\n{(base / 'server.log').read_text()}")
-            try:
-                server.get("/api/workspaces")
-                break
-            except OSError:
-                if time.monotonic() > deadline:
-                    raise
-                time.sleep(0.1)
+        server.start()
         # the server on that port is ours, on the temp root, and not some other instance
         state = json.loads(server.get(f"/api/workspaces/{SCAN}/state"))
         assert Path(state["root"]) == (root / SCAN).resolve(), f"port {port} serves {state['root']}, not {root}"
         yield server
     finally:
-        proc.terminate()
-        try:
-            proc.wait(10)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-        log.close()
+        if server.proc:
+            server.proc.terminate()
+            try:
+                server.proc.wait(10)
+            except subprocess.TimeoutExpired:
+                server.kill()
 
 
 @pytest.fixture()
 def app(mg_server):
     """The server, with the test scans as built (`box` and `blank`): changes from the test before are gone."""
+    if mg_server.proc.poll() is not None:  # the test before killed it, and failed before starting it again
+        mg_server.start()
     mg_server.reset()
     return mg_server
 

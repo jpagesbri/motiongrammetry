@@ -347,7 +347,7 @@ def test_new_scan_uploads_the_video_then_starts_with_one_button(page, app, video
     assert page.locator("#mpFile").get_attribute("capture") is None
     page.locator("#mpName").fill("my toy!")
     held = []
-    page.route("**/video?*", lambda r: held.append(r))
+    page.route("**/upload?*", lambda r: held.append(r))
     film.set_input_files(video)
     expect(page.locator("#mpProgress")).to_have_attribute("data-now", "upload")
     expect(page.locator("#mpTitle")).to_have_text("my-toy-2")
@@ -385,9 +385,10 @@ def test_a_video_that_does_not_fit_creates_nothing_and_says_so(page, app, tmp_pa
     assert scans(app) == before
 
 
-@pytest.mark.console_error(r"status of (507|404)")  # the refusal; the scan taken away while its page was loading
+@pytest.mark.console_error(r"status of 507")  # the refusal
 def test_an_upload_refused_after_all_goes_back_to_new_scan(page, app, video):
-    page.route("**/video?*", lambda r: r.fulfill(status=507, json={"error": "not enough disk space: just now"}))
+    page.route("**/api/workspaces", lambda r: r.fulfill(status=507, json={"error": "not enough disk space: just now"})
+               if r.request.method == "POST" else r.continue_())
     before = scans(app)
     home(page)
     page.locator("#mpNewBtn").tap()
@@ -396,31 +397,10 @@ def test_an_upload_refused_after_all_goes_back_to_new_scan(page, app, video):
     expect(page.locator("#mpNewErr")).to_contain_text("not enough disk space: just now")
     expect(page.locator("#mpName")).to_have_value("later")
     assert scans(app) == before
-    page.unroute("**/video?*")
+    page.unroute("**/api/workspaces")
     page.locator("[data-again]").tap()
     expect(page.locator("#mpProgress")).to_have_attribute("data-now", "start")
     assert scans(app)["later"]
-
-
-@pytest.mark.console_error(r"ERR_INTERNET_DISCONNECTED|ERR_FAILED")
-def test_a_lost_connection_offers_to_try_again_into_the_same_scan(page, app, video):
-    page.route("**/video?*", lambda r: r.abort("internetdisconnected"))
-    home(page)
-    page.locator("#mpNewBtn").tap()
-    page.locator("#mpName").fill("walk")
-    page.locator("#mpFile").set_input_files(video)
-    expect(page.locator("#mpProgress")).to_have_attribute("data-now", "lost")
-    expect(page.locator("#mpNow")).to_contain_text("The connection was lost")
-    fits(page, "lost")
-    page.locator("#mpBack").tap()
-    if page.locator("#mpNew").is_visible():
-        page.locator("#mpBack").tap()
-    expect(page.locator("[data-open=walk] .st")).to_have_text("The upload failed")
-    page.locator("[data-open=walk]").tap()
-    page.unroute("**/video?*")
-    page.locator("[data-act=again]").tap()
-    expect(page.locator("#mpProgress")).to_have_attribute("data-now", "start")
-    assert scans(app)["walk"] and "walk-2" not in scans(app)
 
 
 def test_film_again_replaces_the_video_and_offers_to_start_over(page, app, video):

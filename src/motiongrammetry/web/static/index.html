@@ -471,7 +471,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { projection } from '/projection.js';
 import { navigation } from '/navigation.js';
-import { mountTopbar, setScan, updateScans, checkUpload, uploadVideo, uploadNewScan, thumbUrl, pageLabel as topPageLabel } from '/topbar.js';
+import { mountTopbar, setScan, updateScans, thumbUrl, pageLabel as topPageLabel } from '/topbar.js';
+import { openDiscard } from '/scanchooser.js';
+import { checkUpload, uploadVideo, uploadNewScan, finishUpload, stoppedText, sameVideo, keptUntil, isWhole, removedText } from '/upload.js';
 import { modeControl } from '/modes.js';
 import { openExport, exportHooks } from '/export.js';
 import { pageHelp, hint, inText } from '/pagehelp.js';
@@ -490,7 +492,10 @@ mountTopbar('scan', {
   open: (name) => select(name),
   created: (name) => (phone.on ? mobile.open(name) : select(name)),
   deleted: (name, list) => scanDeleted(name, list),
-  actions: (w) => [{ id: 'video', label: w.video ? 'Replace the video…' : 'Upload a video…', run: () => chooseVideo(w.name),
+  changed: async (name) => { await refreshList(); if (name === current) { await refreshState(); renderRun(); } },
+  actions: (w) => [w.upload ? { id: 'video', label: `Continue the upload (${stoppedText(w.upload).match(/\d+%/)[0]})…`, disabled: w.upload.active, run: () => continueUpload(w),
+    title: w.upload.active ? 'it is arriving now, from this or another page' : `choose ${sameVideo(w.upload)} again: it goes on from where it stopped` }
+    : { id: 'video', label: w.video ? 'Replace the video…' : 'Upload a video…', run: () => chooseVideo(w.name),
     title: w.video ? `upload another video into ${w.name}: you are asked first, and its keyframes and every step after them need running again`
       : `upload a video file into ${w.name}` }],
 });
@@ -542,6 +547,8 @@ function defaultLayers(L) {
 const ONE_OF = ADVANCED.filter((k) => k !== 'cameras');
 const MODELS = ['custom', 'textured', 'clean', 'raw'];  // there a phone shows the model alone: the cameras are one tap away
 function onlyLayer(k) { ONE_OF.forEach((x) => { layerOn[x] = x === k; }); }
+const KEEP_OPEN = 'Keep this page open until the upload ends.';
+let sendingTo = null;      // the scan this page is sending a video into (sendInto)
 let mobile = null;         // the phone's screens (phonescan.js), once the page has read the scans
 
 // ---------------------------------------------------------------- viewer
@@ -1691,7 +1698,7 @@ function stageState(st) {
 }
 function pageState(p) {
   if (AS_INFO[p]) return stageState(p);
-  if (p === 'start') return wsState?.meta?.video ? 'done' : '';
+  if (p === 'start') return wsState?.meta?.video || wsState?.meta?.video_removed ? 'done' : '';
   if (p === 'subject') return AS.subject && AS.coverage ? 'done' : '';
   if (p === 'place') return wsState?.orientation?.user || AS.placed ? 'done' : '';
   return '';
@@ -1764,29 +1771,43 @@ function overviewPage(main) {
   renderStages();
 }
 function asStart(main) {
-  const has = current && wsState?.meta?.video;
+  const was = current && wsState?.meta?.video_removed, has = current && (wsState?.meta?.video || was), up = current && wsState?.upload, here = up && sendingTo === current, gone = current && !has && wsState?.upload_removed;
   main.innerHTML = `<div class="ph"><h3>${stepNo('start')}. Your scan</h3></div>
     ${runMode === 'assisted' ? `<p>I'll go through it one step at a time: what each step does, what its options mean, and which values suit your capture.
     After every step I look at the results and tell you if something should change.</p>` : ''}
     <p class="muted">Filming tips: walk slowly all the way around the subject, keep it in the middle and fully in the frame,
     use even light, avoid motion blur, and keep the subject still. 20-60 seconds of video is plenty.</p>
-    ${has ? `<div class="as-advice ok"><b>${esc(current)}</b>video: ${esc(String(wsState.meta.video).split('/').pop())}</div>
+    ${up ? `<div class="as-advice fix" id="asStopped"><b>${esc(current)}: ${here ? 'uploading' : stoppedText(up)}</b>${here || up.active ? `${esc(sameVideo(up))} is arriving, from ${here ? 'this page. ' + KEEP_OPEN : 'this or another page.'}`
+        : isWhole(up) ? `All of ${esc(sameVideo(up))} is here: press Continue to use it.` : `Choose <b style="display:inline">${esc(sameVideo(up))}</b> again and it goes on from there. What has arrived is kept for ${keptUntil(up)}.`}
+      ${here || up.active ? '' : '<div class="btns"><button class="btn primary" id="asResume">Continue the upload…</button><button class="btn" id="asDiscard">Discard…</button></div>'}</div>` : ''}
+    ${gone ? `<div class="as-advice"><b>${esc(current)}</b>${esc(removedText(gone))}</div>` : ''}
+    ${has ? `<div class="as-advice ok"><b>${esc(current)}</b>${wsState.meta.video ? `video: ${esc(String(wsState.meta.video).split('/').pop())}` : `its video (${esc(was)}) was removed; the keyframes and what was made from them are here`}</div>
       <div class="btns"><button class="btn primary" id="asUse">${runMode === 'assisted' ? 'Continue with this scan' : 'Next: what you filmed'}</button></div>
-      <p class="muted" style="margin-top:14px">or start a new scan:</p>` : ''}
+      <p class="muted" style="margin-top:14px">or start a new scan:</p>` : up ? '<p class="muted" style="margin-top:14px">or start a new scan:</p>' : ''}
     <label class="row" style="max-width:420px">Name <input type="text" id="asName" placeholder="my-scan" style="width:220px"></label>
-    <div class="btns"><label class="btn ${has ? '' : 'primary'}" style="cursor:pointer">Choose a video…<input type="file" id="asFile" accept="video/*" hidden></label></div>
-    <progress id="asProg" value="0" max="1" hidden></progress><div class="err" id="asErr"></div>`;
+    <div class="btns"><label class="btn ${has || up ? '' : 'primary'}" style="cursor:pointer">Choose a video…<input type="file" id="asFile" accept="video/*" hidden></label></div>
+    <progress id="asProg" value="0" max="1" hidden></progress><p class="muted" id="asSays" hidden></p><div class="err" id="asErr"></div>`;
+  $('asResume')?.addEventListener('click', () => continueUpload({ name: current, upload: up }));
+  $('asDiscard')?.addEventListener('click', () => openDiscard({ name: current, upload: up }));
   $('asUse')?.addEventListener('click', () => goPage('subject'));
   $('asFile').addEventListener('change', async () => {
     const file = $('asFile').files[0]; if (!file) return;
     const name = ($('asName').value.trim() || file.name.replace(/\.[^.]+$/, '')).replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 60);
+    let made = false, wait = false, done = 0, show;
     try {
       $('asErr').textContent = '';
-      await uploadNewScan(name, file, (f) => { if ($('asProg')) { $('asProg').hidden = false; $('asProg').value = f; } });
+      await uploadNewScan(name, file, { created: () => { made = true; refreshList().catch(() => {}); }, waiting: (on) => { wait = on; show(done); }, progress: show = (f) => {
+        done = f;
+        if (!$('asProg')) return;
+        $('asProg').hidden = $('asSays').hidden = false; $('asProg').value = f;
+        $('asSays').textContent = wait ? `Waiting for the connection: it goes on by itself. ${KEEP_OPEN}` : KEEP_OPEN;
+      } });
       try { localStorage.setItem('mg.mode.' + name, runMode); } catch {}
       await select(name);
       goPage('subject');
-    } catch (e) { if ($('asErr')) { $('asErr').textContent = e.message; $('asProg').hidden = true; $('asFile').value = ''; } }
+    } catch (e) {
+      if (made) { await select(name).catch(() => {}); return uploadStopped(name, file, {}, e); }  // the scan is there, with what arrived
+      if ($('asErr')) { $('asErr').textContent = e.message; $('asProg').hidden = $('asSays').hidden = true; $('asFile').value = ''; } }
   });
 }
 function asApplyChoices() {
@@ -1850,7 +1871,7 @@ function asRunHtml() {  // a step running: its sub-steps, a glimpse of the resul
       <div id="asRunSteps">${tr ? stepsHtml(tr, true, prevTrack(st)) : '<div class="muted">starting…</div>'}</div></div>
       <div>${glimpseHtml()}</div></div>
     <div class="btns"><button class="btn" id="asLogBtn">${drawerOpen ? 'Hide log' : 'Show log'}</button><button class="btn" id="asStop">Stop this step</button></div>
-    ${hint('run-stop', 'Switching mode, tab or scan does not stop it: only Stop does.', 'div')}</div>`;
+    ${hint('run-stop', 'Switching mode, tab or scan, or closing this page, does not stop it: only Stop does.', 'div')}</div>`;
 }
 function asTick() {  // every poll while a step runs: the live parts only (typing in an option is not disturbed)
   renderRunBar(); renderRail(); mobile?.tick();
@@ -1880,6 +1901,7 @@ function stagePage(main, st) {
   main.innerHTML = `<div class="ph"><h3>${stepNo(st)}. ${title}</h3><span class="muted">${status}${lastDur[st] && !mine ? ` · took ${dur(lastDur[st])}` : ''} · usually ${time}</span></div>
     <p class="${assisted ? '' : 'muted'}">${what}</p>
     <div id="asTop">${mine ? asRunHtml() : running && !queued ? `<div class="as-advice"><b>Running ${esc(pageLabel(jobSnap.current) || jobSnap.current)}</b><a data-go="${jobSnap.current}" style="color:var(--accent);cursor:pointer">open it</a></div>` : ''}</div>
+    ${st === 'frames' && !wsState?.meta?.video && wsState?.meta?.video_removed ? `<div class="as-advice" id="asNoVideo"><b>This step needs a video</b>The scan's video was removed, so its keyframes stay as they are. To make them again, ${phone.on ? '<b style="display:inline">⋮ → Film it</b>' : '<b style="display:inline">SCAN → ⋯ → Upload a video…</b>'} first.</div>` : ''}
     <div id="asResult"></div>
     ${lastLog[st] && !mine ? `<details id="lastRun"><summary>how the last run went</summary><div id="lastSteps"></div>
       <a data-log="${lastLog[st]}" style="color:var(--accent);cursor:pointer;font-size:12px">open its log</a></details>` : ''}
@@ -1889,7 +1911,7 @@ function stagePage(main, st) {
     ${st === 'mvs' ? '<div class="muted" id="diskInfo" style="font-size:12px;margin-top:6px"></div>' : ''}
     ${rest.length ? `<details ${assisted ? '' : 'open'}><summary>${assisted ? 'all options of this step' : 'advanced'}</summary>${optRows(rest, assisted)}</details>` : ''}
     <div class="btns">
-      <button class="btn primary" id="asGo" ${running ? 'disabled' : ''}>${mine ? 'Running…' : done ? 'Re-run this step' : 'Run this step'}</button>
+      <button class="btn primary" id="asGo" ${running || (st === 'frames' && !wsState?.meta?.video && wsState?.meta?.video_removed) ? 'disabled' : ''}>${mine ? 'Running…' : done ? 'Re-run this step' : 'Run this step'}</button>
       ${!assisted ? `<button class="btn" data-rerun="${st}" title="tick this step and the ones that depend on it, then Run selected">Tick this and later steps</button>` : ''}
       ${assisted && done && !running && next && !plain ? `<button class="btn primary" id="asNext">Continue: ${pageLabel(next)}</button>` : ''}
       ${assisted && prev ? '<button class="btn" id="asBack">Back</button>' : ''}
@@ -2702,8 +2724,8 @@ async function poll() {
 // file is chosen first (the browser only opens the picker straight from the click), then the scan
 // is selected and, when it has a video already, you are asked before it is replaced. New scans,
 // with or without a video, are made by the chooser's New scan….
-let uploadTo = null;
-function chooseVideo(name) { uploadTo = name; $('upload').click(); }
+let uploadTo = null, goingOn = false;
+function chooseVideo(name, on = false) { uploadTo = name; goingOn = on; $('upload').click(); }
 function upToast(html, close) {
   const t = $('toast'); clearTimeout(toastTimer);
   t.innerHTML = `<span>${html}</span>${close ? '<a class="muted" id="toastX">✕</a>' : ''}`; t.hidden = false;
@@ -2712,6 +2734,7 @@ function upToast(html, close) {
 $('upload').addEventListener('change', async () => {
   const file = $('upload').files[0], name = uploadTo; if (!file || !name) return;
   try {
+    if (goingOn) return await sendInto(name, file);
     await checkUpload(file, name);
     if (name !== current) await select(name);
     let replace = false;
@@ -2719,13 +2742,32 @@ $('upload').addEventListener('change', async () => {
       if (!(await askReplace(name, String(wsState.meta.video), file))) return;
       replace = true;
     }
-    upToast(`Uploading <b>${esc(file.name)}</b> into <b>${esc(name)}</b>…`);
-    await uploadVideo(name, file, { replace, progress: (f) => {
-      upToast(`Uploading <b>${esc(file.name)}</b> into <b>${esc(name)}</b>… ${Math.round(f * 100)}%`); } });
-    $('toast').hidden = true;
-    await select(name);
+    await sendInto(name, file, { replace });
   } catch (e) { upToast(`Upload into <b>${esc(name)}</b> failed: ${esc(e.message)}`, true); } finally { $('upload').value = ''; }
 });
+async function sendInto(name, file, opts = {}) {
+  let f = 0, wait = false;
+  const say = () => upToast(wait ? `Waiting for the connection: <b>${esc(file.name)}</b> goes on by itself (${Math.round(f * 100)}% is there). ${KEEP_OPEN}`
+    : `Uploading <b>${esc(file.name)}</b> into <b>${esc(name)}</b>… ${Math.round(f * 100)}%. ${KEEP_OPEN}`);
+  if (sendingTo) return upToast(`Wait until the upload into <b>${esc(sendingTo)}</b> ends.`, true);
+  sendingTo = name; say(); if (current === name) renderRun();
+  try {
+    await uploadVideo(name, file, { ...opts, progress: (x) => { f = x; say(); }, waiting: (on) => { wait = on; say(); } });
+    $('toast').hidden = true;
+  } catch (e) { sendingTo = null; await refreshList().catch(() => {}); if (current === name) { await refreshState().catch(() => {}); renderRun(); } return uploadStopped(name, file, opts, e); }
+  sendingTo = null;
+  await select(name);
+}
+function uploadStopped(name, file, opts, e) {
+  const again = !e.unreadable && !e.code;  // not one that another page went on with, was discarded, or is another video
+  upToast(`Upload into <b>${esc(name)}</b> stopped: ${esc(e.message)}${again ? ' <a id="upAgain">Try again</a>' : ''}`, true);
+  $('upAgain')?.addEventListener('click', () => sendInto(name, file, opts));
+}
+// "Continue the upload…": the same video chosen again goes on from where it stopped.
+async function continueUpload(w) {
+  if (!isWhole(w.upload)) return chooseVideo(w.name, true);
+  try { await finishUpload(w.name, w.upload); await refreshList(); await select(w.name); } catch (e) { upToast(`<b>${esc(w.name)}</b>: ${esc(e.message)}`, true); }
+}
 // Replacing a scan's video: the current one (its first keyframe) next to the new one (a frame of the
 // chosen file), asked in the page before anything is sent. Resolves true to replace.
 function videoFrame(file) {  // a picture from the chosen file, or null if the browser can't decode it
