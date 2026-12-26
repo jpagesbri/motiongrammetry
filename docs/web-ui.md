@@ -392,3 +392,59 @@ mg ui --allow-host my-pc.example.ts.net   # also opened as that name (repeatable
   editor's front view.
 
 Needs no extra Python packages; three.js and three-mesh-bvh are bundled in `static/vendor/`, so it works offline.
+
+## The capture check
+
+`capture.py` looks at what the first three steps already measured, plus one thing of its own: **where the object is and
+from which sides it was in the picture**. The object is the part of the sparse cloud that falls inside the masks of the most
+pictures. A mask alone can't say it: with the object out of the picture, it outlines something else. This takes 1 to 3 s.
+
+A wrong *film it again* costs you time, a wrong *good* only processing. So what is unclear is good.
+
+| Verdict | Rule | What it rests on |
+|---|---|---|
+| Film it again | under half of the pictures placed | the same limit as SfM's own gate; sped-up videos placed 0 to 13% |
+| Film it again | fewer than 20 keyframes | a judgement |
+| Film it again | the cameras cover under 15°, or sit on top of each other (not for an object that turned; the 15° not for a drone) | videos cut to a moment cover 8 to 9° |
+| A side is missing | 75° or more without a picture of the object, only for *All the way around* or no answer | complete orbits leave 5 to 20°, one 59°; cut ones 97° or more |
+| The pictures don't connect | a jump in the camera path with at least 10% of the pictures on each side, and the path doesn't go on from where it was | a sped-up video had it; a few stray pictures are ignored (one real capture, one made) |
+| The object is often out of the picture | more than 25% of the pictures | a judgement: one real capture has 19% and passes |
+
+*Only one side* and *The object turned* are never held against you. With no answer, a capture of one side waits and says
+"If you meant to film only a part, build it". An object that turned in front of a still camera looks like a capture that failed,
+so the page offers **The object turned, not me**, which places the cameras again by the object alone.
+
+**What it was tried on.** Four captures of our own, twelve public object orbits and public drone clips, and copies of some of
+them made worse on purpose, all judged as *All the way around*:
+
+| Capture | Placed | Widest gap | Verdict |
+|---|---|---|---|
+| 12 public object orbits | all | 5 to 20°, one 59° | good, all 12 |
+| Own: two complete orbits | all | 12° | good |
+| Own: the object out of 19% of the pictures | all | 47° | good |
+| Own: a person, front and sides | all | 105° | a side is missing |
+| First half of the video, 3 captures | all | 195 to 247° | only one side |
+| 30% of the way cut out, 2 captures | all | 97°, 160° | a side is missing |
+| A moment of it, 2 captures | all | 351° | film it again |
+| 5 times as fast | 56 of 84 | 65° | the pictures don't connect |
+| 12 times as fast, 3 captures | 0 of 35, 3 of 24, 0 of 12 | | film it again |
+| Blurred all along, 2 captures | all | 8 to 9° | **good** |
+| Dark and noisy | all | 20° | **good** |
+| The object turned (made), not said | none | | film it again, with the question |
+| The same, said | all | 8° | good |
+| 3 public drone clips, arcs of 34 to 174° | all | 186 to 326° | only one side; good if said so |
+
+What this can't support:
+
+- **There are few captures, and most bad ones are made from good ones.** The limits separate these; they are not
+  tuned on many people's videos.
+- **Blur, darkness, shiny or plain objects are not told.** Evenly blurred or dark videos had every camera placed, with 7 to 12% of
+  the 3D points. That may be a poor model, but the number of points also varies four times between good captures.
+- **75° is a choice, not a cliff.** Two public orbits were rebuilt with pictures left out (a third of the pictures, low
+  resolution). The part of the object within 1% of the full result: 93 to 98% with gaps of 54 to 69°, 90 to 93% with 79 to
+  85°, 92 to 94% with 102 to 132°. Filming from above softens it.
+- **Object cut off at the edge** of the picture is not told: only its middle is checked. Missing altogether is: in the
+  capture where it was compared with the pictures by eye, it matched.
+- **Turntables:** only a made one was tried.
+- **A faster check** with fewer keyframes was not measured, so it is not offered. On 16 processor cores without a graphics
+  card the check takes about 4 minutes for 150 keyframes.

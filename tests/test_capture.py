@@ -59,6 +59,7 @@ def arc(degrees, n=150):
     (measured(arc(30, 24), n=150), AROUND, ("again", "not-placed")),
     (measured(arc(360, 100), n=150, blurred=0.4, motion=0.2), AROUND, ("good", "good")),  # fast, and yet it worked
     (measured(arc(300, 12), samples=60), AROUND, ("again", "few-pictures")),
+    (measured([], n=12, samples=12, motion=0.16), AROUND, ("again", "too-fast")),  # few because it was a rush
     (measured(arc(5, 12), samples=300), AROUND, ("again", "still")),      # half a minute from one spot
     (measured(arc(200), object=None), AROUND, ("good", "good")),          # the object was not found: nothing to say
 ])
