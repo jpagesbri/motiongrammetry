@@ -124,13 +124,37 @@ patches. Where both found a cylinder or sphere, their errors were alike (under 0
 sphere, and on the pump its body's diameter moved by ±1.1% from seed to seed, against ±0.02% for growing when the mesh is
 turned, jittered or simplified. The pump's smallest shapes still come and go under such changes.
 
-- The **±** of a diameter is twice its spread when an eighth of the surface is left out in turn. On those solids the true diameter was within it 5 times in 6.
+- The **±** of a diameter joins three things: twice its spread when an eighth of the surface is left out in turn, how much it moves when the shape may reach
+  twice as far, and its fit error. On 84 diameters of such solids the true one was within it about 9 times in 10 (small holes less often: they come out a little too small).
   It says how well the scan pins the number down; a scan that is wrong as a whole, or a badly picked real size, is not in it.
 - **Does it suit the scan?** Any smooth surface can be cut into flat and round bits. A real face ends at an edge, so it takes about the
   same area with a tolerance twice as wide; a bend goes on growing. Unless such steady shapes make up enough of the surface (48%, from 30% with a strict tolerance to 70% with a loose one), none are shown.
   The limits come from one real pump, one real plant and a few made-up solids and blobs, so expect to meet scans they judge wrongly.
   Shapes that are not steady are marked "less certain" in the list.
 - **Not found:** cones, rings and free forms (they are left over, or cut into bits), and small holes, roundings and threads, which are below a video scan's noise.
+
+### A model made of the shapes
+
+`mg shapes work/ --build` (or the panel's **Model** tab) makes a clean, closed solid from the shapes found. `--part p3=subtract` (`add`, `out`) changes what a part does,
+`--as-measured` leaves the tidying up out. The geometry is `shapesolid.py`, with [manifold3d](https://github.com/elalish/manifold) for the solids; `shapemodel.py` keeps it with the scan.
+
+1. **Tidying up.** A shape is made parallel or square to a larger one, put on its axis, given its radius or put level with it only when that moves the shape, over its own surface,
+   by no more than **half the scan's roughness there**. So a rod that leans by 2° goes on leaning, and near misses are listed as left alone. Two pieces of a cylinder are joined when
+   one cylinder fits both within the tolerance and at least one of them has no clear edges: a real step ends at an edge. Every change is kept with the measured value and its size.
+2. **Parts.** A cylinder ends at the flat faces that bound it, else inside another part, else where the scan ends. Flat faces that face each other's inner side close a block; faces turned
+   the other way, a pocket. One missing side of a block, as the one the object stood on, is put where the scan ends. Cylinders and pockets seen from inside are subtracted.
+3. **What is proposed.** A part is left out, with the reason, when it rests on a "less certain" shape, less than 200° of its turn is there, its diameter is open by more than 10%, more than 10%
+   of it would be outside the scan (or, for a hole, is solid in it), or it changes nothing.
+4. **Building.** Parts are added, then those to subtract are taken away; ends that were not seen reach a little into their neighbour, so no slivers are left. The result has to be a closed, valid solid or there is none, with the reason.
+   The same mesh and choices give the same model.
+5. **How far the scan is from it** is measured both ways: per face of the scan, inside or outside the model, and the share of the model's surface where the scan shows nothing. Areas of the scan further than 2.75 × the tolerance are listed, with their photos.
+
+On made-up solids with 0.15% noise (a bracket, a tube with a collar, a plate with three holes, a cup, an L, a pocket) volumes come out within 1.5% and diameters mostly within 1%.
+
+`shapes/model.json` is the model: a list of parts with what each does and of the surfaces they rest on, each with its origin and its measurements. The folder it names has the
+solid, the part of each of its faces, the surface each face of the scan belongs to and its distance. Building needs only that list and the mesh, so parts that come from elsewhere than the search can be in it.
+
+**Not yet:** changing a measurement, adding a part by hand or changing its kind, STEP or OpenSCAD files, and joining areas of the scan to the model as they are.
 
 ## Failures, warnings and logs
 
