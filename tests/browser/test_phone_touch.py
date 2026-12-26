@@ -42,7 +42,9 @@ STILL = "() => [scrollX, scrollY, document.scrollingElement.scrollTop, visualVie
 
 
 def middle(page, selector):
-    b = page.locator(selector).first.bounding_box()
+    end = time.monotonic() + 10
+    while not (b := page.locator(selector).first.bounding_box()):  # none when it is drawn again just then
+        assert time.monotonic() < end, f"{selector} is not on the screen"
     return b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
 
 
