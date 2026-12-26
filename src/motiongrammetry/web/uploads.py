@@ -12,7 +12,8 @@ plain JSON and PUT, which is all that the app's own pages need:
   POST /api/workspaces               {"name", "upload": {...}}: a new scan and its upload, or neither
   POST /api/workspaces/<ws>/upload   {"key", "name", "size", "sample", "replace", "instead"} starts, or continues
                                      the same video; {"key"} says how much has arrived; {"id"} finishes one that
-                                     has all its bytes. Answers {"id", "offset", "size", "done"}
+                                     has all its bytes. Answers {"id", "offset", "size", "done"}. With "add": true it
+                                     goes beside the scan's videos, not in the place of one (videos.py)
   PUT  /api/workspaces/<ws>/upload?key=K&offset=N   a piece
   POST /api/workspaces/<ws>/upload/discard          {"id"}
 
@@ -152,7 +153,7 @@ class Uploads:
                 return None
             into = part.with_name(up["into"]) if up.get("into") else None
             if into and not part.exists() and into.is_file():  # the app stopped while it was finishing
-                if self.app.meta(ws).get("video") == str(into):
+                if self.app.meta(ws).get("video") == str(into) or any(self.app.videos.file(ws, e) == into for e in self.app.videos.added(ws)):
                     record.unlink()  # all but this was done
                     return None
                 into.replace(part)
@@ -240,7 +241,7 @@ class Uploads:
         if len(data) != sum(b - a for a, b in spans):
             raise ValueError("the upload's sample of the video is not the right one")
         return {"key": key, "name": video_name(body.get("name")), "size": size, "sample": data, "spans": spans,
-                "replace": body.get("replace") is True, "instead": body.get("instead"), "then": Uploads._then(body.get("then"))}
+                "replace": body.get("replace") is True, "add": body.get("add") is True, "instead": body.get("instead"), "then": Uploads._then(body.get("then"))}
 
     @staticmethod
     def _then(then) -> dict | None:
@@ -294,7 +295,7 @@ class Uploads:
             else:
                 fresh = False
             if not up:
-                self.app._may_take_video(ws, want["replace"])
+                self._may(ws, want)
                 self._room(want["size"], ws, 0, freed)
                 self._forget(ws)
                 return self._start(ws, want, fresh)
@@ -303,18 +304,25 @@ class Uploads:
                               f"({fmt_size(up['size'])}). Choose that one to continue, or discard its upload first.",
                               code="other", upload=self.info(ws))
             self._stop(ws)
-            self.app._may_take_video(ws, up["replace"] or want["replace"])
+            up |= {"replace": up["replace"] or want["replace"], "add": bool(up.get("add")) and not want["replace"]}
+            self._may(ws, up)
             if not self._stored_is(ws, want):  # damaged on this disk: it is sent again from the start
                 log.warning("%s: the stored part of %s is not the video's: starting over", ws.root.name, up["name"])
                 self._files(ws)[0].unlink()
             self._room(up["size"], ws, self.have(ws))
-            up |= {"key": want["key"], "replace": up["replace"] or want["replace"], "then": want["then"] or up.get("then")}
+            up |= {"key": want["key"], "then": want["then"] or up.get("then")}
             self._save(ws, up)
             return self._answer(ws, up)
 
+    def _may(self, ws: Workspace, up: dict) -> str | None:
+        """Raises unless the scan can take this video: beside its others, or as its only one. The one it replaces."""
+        if up.get("add"):
+            return self.app.videos.may_add(ws)
+        return self.app._may_take_video(ws, up["replace"])
+
     def _start(self, ws: Workspace, want: dict, fresh: bool) -> dict:
         up = {"id": secrets.token_hex(8), "key": want["key"], "name": want["name"], "size": want["size"],
-              "fingerprint": _hash(want["sample"]), "replace": want["replace"], "fresh": bool(fresh), "then": want["then"]}
+              "fingerprint": _hash(want["sample"]), "replace": want["replace"], "add": want["add"], "fresh": bool(fresh), "then": want["then"]}
         self._save(ws, up)
         self.app.set_meta(ws, upload_removed=None)
         return self._answer(ws, up)
@@ -422,27 +430,32 @@ class Uploads:
     def _finish(self, ws: Workspace, up: dict) -> None:
         """All of it is here: it becomes the scan's video."""
         app, (part, record) = self.app, self._files(ws)
-        old = app._may_take_video(ws, up["replace"])  # again: an upload takes minutes
-        prev = app.own_video(ws)  # a video elsewhere is never touched
+        old = self._may(ws, up)  # again: an upload takes minutes
+        add = bool(up.get("add"))
+        prev = [] if add else [p for p in [app.own_video(ws)] if p]  # a video elsewhere is never touched
+        gone = [] if add else [p for e in app.videos.added(ws) if (p := app.videos.file(ws, e))]  # they filled the sides of the old one
         try:
-            app._keep_video_for_others(ws, [prev] if prev else [])
+            app._keep_video_for_others(ws, prev)
             with open(part, "r+b") as f:
                 os.fsync(f.fileno())  # on the disk before the old one goes
             os.utime(part)            # newer than any keyframes there are: it was not used yet
             dst = app.free_name(ws, up["name"])
             self._save(ws, up | {"into": dst.name})  # see get()
             part.replace(dst)
-            app.set_meta(ws, video=str(dst.relative_to(ws.root)), uploaded=up["key"], video_removed=None)
+            if add:
+                app.videos.take(ws, dst, uploaded=up["key"])
+            else:
+                app.set_meta(ws, video=str(dst.relative_to(ws.root)), uploaded=up["key"], video_removed=None, **({"added": None} if app.videos.added(ws) else {}))
         except OSError as e:
             if e.errno in (errno.ENOSPC, errno.EDQUOT):
                 raise _full() from e
             raise
         record.unlink()
         self.seen.pop(ws.root.name, None)
-        if prev:
-            prev.unlink(missing_ok=True)
+        for p in prev + gone:
+            p.unlink(missing_ok=True)
         log.info("scan %s: %s uploaded (%s)%s", ws.root.name, dst.name, fmt_size(up["size"]), ", replacing the video it had" if old else "")
-        app.run_uploaded(ws, up.get("then"))
+        app.run_uploaded(ws, up.get("then"), join=add)
 
     # ---- discard, and what nobody continued -------------------------------------------------
     def _forget(self, ws: Workspace) -> None:
@@ -478,6 +491,8 @@ class Uploads:
             with self.lock:
                 try:
                     ws = Workspace(ui.parent, create=False)
+                    if ws.root.name not in self.app.jobs or self.app.jobs[ws.root.name].status != "running":
+                        self.app.videos.recover(ws)
                     up = self.get(ws)
                     if self.active(ws) or ws.root.name in self.receiving or now - self._last(ws) < KEEP:
                         mine = []
