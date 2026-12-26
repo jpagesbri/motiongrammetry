@@ -40,6 +40,11 @@ Preview data is served in the raw SfM frame together with one 4x4 "scene" transf
   POST /api/workspaces/<ws>/orientation     {"transform": 4x4 | null} -> set / reset the orientation
   POST /api/workspaces/<ws>/scale           {"points": [[x,y,z],[x,y,z]] | null, "length", "unit": mm|cm|m|in,
                                             "cameras"} -> set / remove the real size (scale.py)
+  POST /api/workspaces/<ws>/shapes          {"tolerance": % of the object's size, optional} -> look for flat faces, cylinders and
+                                            spheres (shapes.py), in a process of its own; .../shapes/cancel stops it
+  GET  /api/workspaces/<ws>/shapes          the shapes last found, whether they still apply, the real size, and the search:
+                                            {"status": running|done|failed|cancelled, "progress", "step", "error"} or null (.../shapes/job: only this)
+  GET  /api/workspaces/<ws>/shapes/surface  their mesh with a label per face (shapes.surface)
   POST /api/workspaces/<ws>/duplicate       {"name", "reconstruction": bool} -> copy to try other settings
                                             (an uploaded video becomes the copy's own: a hard link)
   GET  /api/workspaces/<ws>/size            bytes on disk, what deleting frees, the video if it lives outside the
@@ -69,7 +74,7 @@ Preview data is served in the raw SfM frame together with one 4x4 "scene" transf
   GET  /<name>.js, /<name>.css             shared page modules and styles (static/viewcube.js, topbar.js, scanchooser.js,
                                             scrollbar.js, modes.js, export.js, projection.js, navigation.js, pagehelp.js,
                                             icons.js, upload.js, topbar.css, scrollbar.css, modes.css, export.css, pagehelp.css,
-                                            notes.js, notes.css, camerapath.js, viewsettings.js, viewsettings.css)
+                                            notes.js, notes.css, shapes.js, shapes.css, camerapath.js, viewsettings.js, viewsettings.css)
   GET  /app.webmanifest, /app-*.png         the app's name, colours and icons, for a phone's home screen and the browser's tab
   GET  /vendor/<path>                       bundled three.js and three-mesh-bvh (static/vendor)
   GET  /about                               third-party software and licenses (credits.py)
@@ -111,7 +116,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import numpy as np
 
-from .. import capture, exports, scale
+from .. import capture, exports, scale, shapes
 from ..checks import apart_diag
 from ..diagnostics import EXIT_CANCELLED, EXIT_GATE, EXIT_PREFLIGHT, warn
 from ..workspace import RAW_MESH, STAGES, UPSTREAM, Workspace
@@ -430,6 +435,52 @@ class Job:
                     "checking": self.checking, "joining": self.join is not None, "capture": self.capture, "log": self.lines[since:], "next": len(self.lines)}
 
 
+class ShapeSearch:
+    """`mg shapes` on one scan, as a stage runs (a process of its own: it can be cancelled, and keeps a processor busy for
+    a while), but beside the runs: it only reads the mesh, so it is no step of the pipeline and has no place in Progress."""
+
+    def __init__(self, ws: Workspace, tolerance: float):
+        self.ws, self.tolerance = ws, tolerance
+        self.status, self.progress, self.step, self.error = "running", 0.0, "starting", None
+        self.cancelled = False
+        self.proc = subprocess.Popen([sys.executable, "-m", "motiongrammetry.cli", "shapes", str(ws.root), "--tolerance", str(tolerance), "--quiet"],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, bufsize=1, start_new_session=True)
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _run(self) -> None:
+        said = ""
+        for line in self.proc.stderr:
+            p = _parse_progress(line)
+            if p is not None:
+                self.progress, self.step = p, _step_label(line)
+            elif line.strip():
+                said = re.sub(r"^\d\d:\d\d:\d\d \w+ [\w.]+: ", "", line.strip())
+        rc = self.proc.wait()
+        if rc and not self.cancelled:
+            self.error = said[:300] or f"it stopped ({rc})"
+            log.warning("shapes of %s: %s", self.ws.root.name, self.error)
+        self.status = "cancelled" if self.cancelled else "failed" if rc else "done"
+
+    def cancel(self) -> None:
+        """Stop it, and wait until it no longer writes."""
+        if self.proc.poll() is None:
+            self.cancelled = True
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                try:
+                    os.killpg(self.proc.pid, sig)
+                    self.proc.wait(timeout=5)
+                    break
+                except ProcessLookupError:
+                    break
+                except subprocess.TimeoutExpired:
+                    pass
+        self.thread.join(timeout=5)
+
+    def snapshot(self) -> dict:
+        return {"status": self.status, "progress": self.progress, "step": self.step, "error": self.error}
+
+
 def _clock() -> float:
     """Seconds of the day on this machine's clock, the one the logs are stamped with: the page
     times running steps from the log lines against it, not against the browser's clock, which
@@ -479,6 +530,8 @@ class App:
         self.video_lock = threading.RLock()  # while videos change hands: duplicate, replace, remove, delete, a run starts
         self.uploads = Uploads(self)
         self.videos = Videos(self)
+        self.searches: dict[str, ShapeSearch] = {}  # Find shapes: the last one of each scan
+        self.search_lock = threading.Lock()
 
     # ---- workspaces -------------------------------------------------------------------
     def job(self, ws: Workspace) -> Job | None:
@@ -895,6 +948,10 @@ class App:
         job = self.jobs.get(name)
         if job and job.status == "running":
             raise RuntimeError("a run is using this scan: stop it first")
+        with self.search_lock:
+            search = self.searches.pop(name, None)
+            if search:
+                search.cancel()
         with self.video_lock:
             info = self.size(ws)
             self._keep_video_for_others(ws)
@@ -1127,6 +1184,35 @@ class App:
             raise ValueError("points: two [x, y, z], or null to remove the real size")
         scale.save(ws, body["points"], body.get("length"), body.get("unit", "mm"), body.get("cameras"))
         return scale.state(ws)
+
+    # ---- shapes: flat faces, cylinders and spheres found on the mesh ---------------------------
+    def shapes(self, ws: Workspace) -> dict:
+        search = self.searches.get(ws.root.name)
+        job = search.snapshot() if search else None  # first: a search that ends meanwhile has written its result by then
+        return {**shapes.state(ws), "job": job}
+
+    def find_shapes(self, ws: Workspace, body: dict) -> dict:
+        """Start looking for them, or go on with the search that is running."""
+        if not isinstance(body, dict):
+            raise ValueError("an object with the tolerance")
+        tolerance = shapes.check_tolerance(body.get("tolerance"))
+        name = ws.root.name
+        with self.search_lock:
+            now = self.searches.get(name)
+            if not (now and now.status == "running"):
+                job = self.job(ws)
+                if job and job.status == "running":
+                    raise RuntimeError("a run is using this scan: look for shapes when it has finished")
+                if shapes.source(ws) is None:
+                    raise FileNotFoundError("clean mesh (run clean first)")
+                self.searches[name] = ShapeSearch(ws, tolerance)
+        return self.shapes(ws)
+
+    def stop_shapes(self, ws: Workspace) -> dict:
+        search = self.searches.get(ws.root.name)
+        if search:
+            search.cancel()
+        return self.shapes(ws)
 
     # ---- frame viewer -------------------------------------------------------------------------
     def image(self, ws: Workspace, kind: str, name: str) -> Path:
@@ -1805,6 +1891,13 @@ def make_handler(app: App, allow_hosts=()):
                 return self._json({"status": None, "log": lines[since:], "next": len(lines), "clock": _clock()})
             if what == "scene":
                 return self._json(app.scene(ws))
+            if what == "shapes" and len(parts) == 4:
+                return self._json(app.shapes(ws))
+            if what == "shapes" and parts[4:] == ["job"]:  # polled while it runs
+                search = app.searches.get(ws.root.name)
+                return self._json({"job": search.snapshot() if search else None})
+            if what == "shapes" and parts[4:] == ["surface"]:
+                return self._file_bytes(shapes.surface(ws), "application/octet-stream")
             if what == "edit" and parts[4:] == ["check"]:
                 return self._json(app.mesh_check(ws, q.get("what", [""])[0]))
             if what == "history":
@@ -1884,6 +1977,8 @@ def make_handler(app: App, allow_hosts=()):
                         return self._json(inspect_request(self._raw()))
                     data, info = run(q.get("kind", [""])[0], self._raw(), app.clean_input(ws))
                     return self._binary(data, info)
+            if len(parts) == 5 and parts[:2] == ["api", "workspaces"] and parts[3:] == ["shapes", "cancel"]:
+                return self._json(app.stop_shapes(app.ws(parts[2])))
             if len(parts) == 5 and parts[:2] == ["api", "workspaces"] and parts[3:] == ["upload", "discard"]:
                 return self._json(app.uploads.discard(app.ws(parts[2]), self._body().get("id", "")))
             if len(parts) == 5 and parts[:2] == ["api", "workspaces"] and parts[3:] == ["video", "remove"]:
@@ -1902,6 +1997,8 @@ def make_handler(app: App, allow_hosts=()):
                     return self._json(app.set_orientation(ws, self._body().get("transform")))
                 if parts[3] == "scale":
                     return self._json(app.set_scale(ws, self._body()))
+                if parts[3] == "shapes":
+                    return self._json(app.find_shapes(ws, self._body()))
                 if parts[3] == "run":
                     body = self._body()
                     job = app.run(ws, body.get("stages", []), body.get("options", {}), body.get("pause_on"), body.get("check"), body.get("join") is True)

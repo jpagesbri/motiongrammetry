@@ -139,6 +139,40 @@ def app(mg_server):
     return mg_server
 
 
+# ---------------------------------------------------------------- a scan with its shapes found
+@pytest.fixture(scope="session")
+def tube(mg_server, tmp_path_factory):
+    """The test scan with another subject, a tube with a lump on its side, and its shapes."""
+    import trimesh
+
+    import solids
+    from motiongrammetry import shapes
+    from motiongrammetry.workspace import Workspace
+
+    ws = Workspace(shutil.copytree(mg_server.template / SCAN, tmp_path_factory.mktemp("tube") / SCAN))
+    v, f = solids.knob(n=60, noise=0.0015)
+    (ws.mesh / "textured.ply").unlink()
+    trimesh.Trimesh((v - [0, 0, 50]) / 45, f, process=False).export(str(ws.mesh / "mesh_clean.ply"))
+    shapes.detect(ws)
+    return ws.root
+
+
+@pytest.fixture()
+def found(app, tube):
+    """The scan on the server, with its shapes found."""
+    from motiongrammetry.workspace import Workspace
+
+    shutil.rmtree(app.root / SCAN)
+    shutil.copytree(tube, app.root / SCAN)
+    return Workspace(app.root / SCAN)
+
+
+@pytest.fixture()
+def not_yet(found):
+    shutil.rmtree(found.root / "shapes")
+    return found
+
+
 # ---------------------------------------------------------------- the browser (pytest-playwright)
 @pytest.fixture(scope="session")
 def browser_type_launch_args(browser_type_launch_args):

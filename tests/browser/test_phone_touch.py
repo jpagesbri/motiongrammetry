@@ -163,7 +163,8 @@ def test_the_layers_are_in_a_row_and_the_look_behind_its_button(page, app):
     options.tap()
     expect(card).to_be_hidden()
     options.tap()
-    page.touchscreen.tap(*middle(page, "#view canvas"))  # beside it: closes it, and nothing else
+    x, _ = middle(page, "#view canvas")
+    page.touchscreen.tap(x, card.bounding_box()["y"] - 40)  # beside it: closes it, and nothing else
     expect(card).to_be_hidden()
     expect(page.locator("[data-tab='3d']")).to_have_attribute("aria-current", "")
     x, y = middle(page, "#mpLayers")
