@@ -59,6 +59,7 @@ the image with that version, and the About page and `mg --version` show it.
   opened from the home screen.
 - **On a phone, a pinch or a double tap no longer zooms the page**, which pushed its bars off the screen: only
   the 3D view, a photo and the camera path's map zoom.
+- **On a phone, the buttons under the picture in Progress no longer jump** as a scan opens: a tap could miss.
 - **On a phone, the list of scans scrolls when the swipe starts on a picture**; in recent Chrome it did not move.
 - **On a phone, the bottom bar and New scan no longer go off the screen**: the page is now fixed to what is
   visible, instead of to a height that can lag behind the browser's address bar.
