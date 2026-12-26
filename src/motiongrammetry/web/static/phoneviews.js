@@ -29,17 +29,21 @@ export function phoneViews(P, { add, lend }) {
       <div class="mp-pop" id="mpPanelIn" hidden>
         <div class="seg" id="mpLook" role="group" aria-label="Look">${LOOKS.map(([k, l]) => `<button type="button" data-look="${k}">${l}</button>`).join('')}</div>
         <div id="mpOpts"></div>
-        <button type="button" class="mp-item" id="mpUp">${icon('rotate-3d')}<span>Which way is up</span></button></div>
+        <button type="button" class="mp-item" id="mpUp">${icon('rotate-3d')}<span>Which way is up</span></button>
+        <button type="button" class="mp-item" id="mpSize">${icon('ruler-measure')}<span>Real size<small id="mpSizeText"></small></span></button></div>
       <p id="mpOld" hidden></p>
       <div class="mp-dock"><div class="seg" id="mpLayers" role="group" aria-label="Layer"></div>
         <button type="button" class="mp-round" id="mpGrab" aria-label="Look and options" aria-expanded="false" aria-controls="mpPanelIn">${icon('adjustments-horizontal')}</button></div></section>`);
     add($('pv3d'), `<button type="button" class="mp-round" id="mpCams" aria-label="Show where you filmed from" aria-pressed="false">${icon('camera')}</button>`);
     add($('orientHome'), '<div class="mp-orhead" id="mpOrHead"><b>Which way is up</b><button type="button" class="mp-ic" id="mpOrClose" aria-label="Close">✕</button></div>', true);
+    add($('sizeHome'), '<div class="mp-orhead" id="mpSzHead"><b>Real size</b><button type="button" class="mp-ic" id="mpSzClose" aria-label="Close">✕</button></div>', true);
     $('mpGrab').addEventListener('click', () => unfold($('mpPanelIn').hidden));
     $('mpLayers').addEventListener('click', (e) => { const b = e.target.closest('[data-layer]'); if (b) P.showLayer(b.dataset.layer); });
     $('mpCams').addEventListener('click', () => P.switchLayer('cameras', !P.layerOn.cameras));
     $('mpLook').addEventListener('click', (e) => { const b = e.target.closest('[data-look]'); if (b) P.setDisplay(b.dataset.look); });
     $('mpUp').addEventListener('click', () => { unfold(false); P.orient(); });
+    $('mpSize').addEventListener('click', () => { unfold(false); P.size(); });
+    $('mpSzClose').addEventListener('click', P.size);
     $('mpOrClose').addEventListener('click', () => {
       if (!P.orientDirty) return P.orient();
       sheet({ title: 'Save which way is up?', text: 'You turned the model. Every export uses it once it is saved.', close: 'Go on turning it',
@@ -48,18 +52,18 @@ export function phoneViews(P, { add, lend }) {
     touch($('view').querySelector('canvas'), { when: P.onPhone, tap: (e) => { if (!$('mpPanelIn').hidden) unfold(false); else P.tapModel(e); } });  // a tap beside the open options closes them
     swipes();
   }
-  const unfold = (on) => { $('mpPanelIn').hidden = !on; $('mpGrab').setAttribute('aria-expanded', on); };
+  const unfold = (on) => { if (on) $('mpSizeText').textContent = P.sizeText(); $('mpPanelIn').hidden = !on; $('mpGrab').setAttribute('aria-expanded', on); };
 
   function enter() {
     lend($('viewOpts'), $('mpOpts')); lend($('strip'), $('pvFrames'));
     $('fvSeg').querySelector('[data-fv=overlay]').textContent = 'Subject';
-    for (const id of ['mpPanel', 'mpOrHead']) $(id).hidden = false;
+    for (const id of ['mpPanel', 'mpOrHead', 'mpSzHead']) $(id).hidden = false;
     layers();
     centred = '';
   }
   function leave() {
     $('fvSeg').querySelector('[data-fv=overlay]').textContent = 'Overlay';
-    for (const id of ['mpPanel', 'mpCams', 'mpOrHead']) $(id).hidden = true;
+    for (const id of ['mpPanel', 'mpCams', 'mpOrHead', 'mpSzHead']) $(id).hidden = true;
     shown(null);
   }
 

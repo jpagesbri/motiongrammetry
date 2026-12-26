@@ -231,8 +231,8 @@ body .cpv-map, body .cpv-strip { touch-action: none; }
 .steppage .ph h3 { display: none; }  /* the row says it */
 .steppage h4 { margin: 18px 0 4px; font-size: 13px; }
 .steppage p { overflow-wrap: anywhere; }
-.steppage .btn, .note .btn, #mpManual .btn, #orientPanel .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 6px 16px; border: 0; border-radius: 12px; background: #3a4557; font-size: 15px; font-weight: 600; }
-.steppage .btn.primary, .note .btn.primary, #mpManual .btn.primary, #orientPanel .btn.primary { background: var(--accent); }
+.steppage .btn, .note .btn, #mpManual .btn, #orientPanel .btn, #sizePanel .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 6px 16px; border: 0; border-radius: 12px; background: #3a4557; font-size: 15px; font-weight: 600; }
+.steppage .btn.primary, .note .btn.primary, #mpManual .btn.primary, #orientPanel .btn.primary, #sizePanel .btn.primary { background: var(--accent); }
 .steppage > .steppage-in > .btns { margin-top: 16px; gap: 10px; }
 .steppage > .steppage-in > .btns .btn { flex: 1 1 40%; min-height: 52px; }
 .steppage summary, .note-more summary, #mpNow summary { min-height: 44px; display: flex; align-items: center; margin: 0; }
@@ -268,7 +268,11 @@ body .cpv-map, body .cpv-strip { touch-action: none; }
 .seg button { min-width: 44px; min-height: 44px; padding: 0 13px; border-radius: 10px; font-size: 15px; }
 .seg button + button { border: 0; }
 .seg button.on { background: #3a4557; box-shadow: none; }
-#orMsg { font-size: 14px !important; }
+#orMsg, #szMsg { font-size: 14px !important; }
+#sizePanel h2, #sizePanel #szClose { display: none; }  /* its bar has the name and the ✕ */
+.sz-warn { font-size: 14px; }
+.sz-form { font-size: 15px; gap: 10px; }
+.sz-form input, .sz-form select { min-height: 48px; font-size: 16px; }
 /* the log */
 .drawer { margin-bottom: 10px; border: 0; border-radius: 14px; }
 .drawer-head { flex-wrap: wrap; gap: 4px 12px; padding: 0 12px; font-size: 14px; }

@@ -15,6 +15,7 @@
 //   unsaved(name) -> [what] edits on this page not saved yet (Edit: 'sculpt edits', 'paint'): the window
 //                           says it exports the saved files only
 //   orient(name)            "fix the orientation…" on this page (Scan); without it, a link to the Scan page
+//   size(name)              "set its real size…" on this page (Scan); without it, a link to the Scan page
 //   run(name)               "Go to Run" when there is nothing to export (Scan); without it, a link
 // export.css styles it. three.js and the 3D preview are loaded the first time a file is shown.
 
@@ -84,7 +85,7 @@ const FORM = `<div class="ex-win">
           <option value="auto">auto</option><option value="plane">support plane</option><option value="camera">camera orbit</option><option value="none">as reconstructed</option></select></label>
         <div class="opt-help" style="margin:-2px 0 6px">standing wrong? <a id="exOrient">fix the orientation…</a></div>
         <label class="row" title="the clean model's real height; everything exported together is scaled the same">Height (mm) <input type="number" id="exHeight" min="1" step="1" placeholder="as scanned"></label>
-        <div class="opt-help" id="exHeightHelp">a scan has no scale of its own: GLB in metres, the others in millimetres</div>
+        <div class="opt-help" id="exHeightHelp"></div>
         <div id="exPrint">
           <div class="ex-sec">3D print</div>
           <label class="row" title="solid: openings closed with lids; shell: only the scanned surface; auto: shell when lids would invent over a third">Print as <select id="exMode">
@@ -125,6 +126,12 @@ function build() {
   $('exOrient').addEventListener('click', (e) => {
     if (!hooks.orient) return;  // the link (to the Scan page) does it
     e.preventDefault(); closeExport(); hooks.orient(scan);
+  });
+  $('exHeight').addEventListener('input', heightHelp);
+  $('exHeightHelp').addEventListener('click', (e) => {
+    if (e.target.id === 'exRealSize') { e.preventDefault(); $('exHeight').value = ''; save(); heightHelp(); check(); return; }
+    if (e.target.id !== 'exSize' || !hooks.size) return;
+    e.preventDefault(); closeExport(); hooks.size(scan);
   });
   $('exSource').addEventListener('change', () => { renderItems(); reset(); });
   $('exMode').addEventListener('change', fields);
@@ -306,12 +313,22 @@ function fields() {
   $('exPrint').hidden = !on.includes('print');
   $('exUp').closest('label').hidden = $('exHeight').closest('label').hidden = !placed;
   $('exOrient').parentElement.hidden = $('exHeightHelp').hidden = !placed;
-  $('exHeight').placeholder = on.includes('print') ? `as scanned (print: ${$('exHeight').dataset.print || 100})` : 'as scanned';
+  $('exHeight').placeholder = st.scale?.set ? 'real size' : on.includes('print') ? `as scanned (print: ${$('exHeight').dataset.print || 100})` : 'as scanned';
+  heightHelp();
   const shellish = $('exMode').value !== 'solid';
   $('exSide').closest('label').hidden = !shellish; $('exShell').closest('label').hidden = !shellish;
   $('exBuild').disabled = !on.length;
   $('exBuild').textContent = on.length > 1 ? `Export ${on.length} as a zip` : 'Export';
   check();
+}
+// What the sizes will be: the real size set in the Preview, unless a height typed here overrides it.
+function heightHelp() {
+  const s = st?.scale || {}, units = 'GLB in metres, the others in millimetres', to = `href="/?open=size#${enc(scan)}" id="exSize"`;
+  $('exHeightHelp').innerHTML = s.set && $('exHeight').value !== ''
+    ? '<span class="warn">This height replaces the real size you set.</span> <a href="#" id="exRealSize">Use the real size</a>'
+    : s.set ? `at the real size you set: ${units}`
+      : s.lapsed ? `<span class="warn">Your real size no longer applies: the cameras were re-run.</span> <a ${to}>set it again…</a>`
+        : `a scan has no scale of its own: ${units}. <a ${to}>set its real size…</a>`;
 }
 function reset() {
   $('exStatus').textContent = ''; $('exIssues').innerHTML = ''; $('exFiles').innerHTML = ''; $('exDownload').hidden = true;
@@ -330,7 +347,7 @@ async function exportNow() {
     const p = r.files.find((f) => f.content === 'print')?.info || {};
     $('exStatus').textContent = `${exSize(r.size)} · ${r.cached ? 'already made, reused' : Math.round((Date.now() - t0) / 1000) + ' s'}`
       + (p.print_size_mm ? ` · print ${p.print_size_mm.join(' × ')} mm · ${p.print_watertight ? 'watertight' : 'NOT watertight'}` : '')
-      + (p.print?.mode ? ` · as ${p.print.mode}` : '');
+      + (p.print?.mode ? ` · as ${p.print.mode}` : '') + (r.files.some((f) => f.info?.real_size) ? ' · real size' : '');
     if (r.bundle) $('exFiles').innerHTML = '<div class="ex-sec">In the zip (or one by one)</div>' + r.files.map((f) =>
       `<a href="${exUrl(f.file)}" download>${esc(f.label)} · ${EX_CONTENTS.find((c) => c.id === f.content).formats[f.format]}<span>${exSize(f.size)}</span></a>`).join('');
     $('exIssues').innerHTML = (r.issues || []).map((d) => `<div class="diag ${d.level}">${esc(d.message)}${d.hint ? `<span class="h">→ ${esc(d.hint)}</span>` : ''}</div>`).join('');

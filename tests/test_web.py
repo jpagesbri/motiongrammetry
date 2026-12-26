@@ -1112,9 +1112,9 @@ def test_every_page_offers_export_through_the_one_shared_module(server):
         assert "from '/topbar.js'" in html, page
     scan, edit = pages["/"], pages["/edit"]
     # the Scan page uses the module for the assisted run's last step: no copy of its own, and no Export side
-    # panel on the Preview (the 3D view takes the width; a side column shows only while orienting)
+    # panel on the Preview (the 3D view takes the width; a side column shows only while orienting or setting the real size)
     assert "import { openExport, exportHooks } from '/export.js';" in scan
-    assert '<div class="pvside" id="pvSide" hidden>' in scan and "$('pv3d').classList.toggle('side', on);" in scan
+    assert '<div class="pvside" id="pvSide" hidden>' in scan and "$('pv3d').classList.toggle('side', any);" in scan
     for gone in ['id="outputsPanel"', 'id="exportBtn"', 'id="editBtn"', 'id="outSummary"', 'id="outDir"', 'id="printNotes"',
                  'id="noOutputs"', "function renderOutputs", "Open in editor", "exported:"]:
         assert gone not in scan, gone
