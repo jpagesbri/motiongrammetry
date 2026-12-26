@@ -6,6 +6,10 @@ the beginning the trajectory drifts and the model does not close. Rather than
 needing a vocabulary tree, we additionally match a sparse all-pairs subset
 (every ``loop_stride``-th frame against each other), which is cheap for the
 100-300 keyframes a capture produces and reliably closes the loop.
+
+With several videos of the object (frames.py), each is matched like that within itself, has a lens of its own
+(another phone, zoom or orientation), and every ``ACROSS_STRIDE``-th frame of one is matched with every
+``ACROSS_STRIDE``-th of the others: that is what joins them. Whether it did: :func:`links_across`, checks.apart_diag.
 """
 
 from __future__ import annotations
@@ -18,6 +22,7 @@ from pathlib import Path
 import numpy as np
 import pycolmap
 
+from .frames import by_video, video_of
 from .workspace import Workspace
 
 log = logging.getLogger(__name__)
@@ -45,9 +50,57 @@ PATH_STILL_FRACTION = 5e-4
 PATH_COLLAPSED_SHARE = 0.25
 
 
+# Several videos of the object: every 3rd picture of one against every 3rd of the others.
+ACROSS_STRIDE = 3
+LINK_LEAST = 15        # matches, for two pictures of different videos to count as seeing the same thing
+LINK_NEAR = 6.0        # px: a match this near to where the placed cameras say it should be agrees with them
+
+
 def _loop_pairs(names: list[str], stride: int, overlap: int) -> list[tuple[str, str]]:
     picked = list(range(0, len(names), stride))
     return [(names[i], names[j]) for i, j in combinations(picked, 2) if j - i > overlap]
+
+
+def _pairs_across(videos: dict[int, list[str]], stride: int = ACROSS_STRIDE) -> list[tuple[str, str]]:
+    """Pictures of different videos to compare: nothing says which of them show the same side."""
+    return [(a, b) for x, y in combinations(videos.values(), 2) for a in x[::stride] for b in y[::stride]]
+
+
+def links_across(db: Path, recon: pycolmap.Reconstruction) -> dict[int, dict]:
+    """For each video, how well the model agrees with what ties it to the others: ``links``, the pictures of another video that
+    one of its own has matches with, and ``agree``, those where most of the matches fit the cameras as they were placed.
+
+    A model can hold every picture of two videos and still have one in the wrong place: where they share little,
+    a few false matches (the other side of a symmetric object, a repeated pattern) are enough to put it somewhere, at a
+    normal reprojection error. The true links then contradict the false ones, and not all can agree with the model."""
+    placed = {i.name: i for i in recon.images.values() if i.has_pose}
+    out = {n: {"links": 0, "agree": 0} for n in by_video(list(placed))}
+    with pycolmap.Database.open(str(db)) as d:
+        names = {i.image_id: i.name for i in d.read_all_images()}
+        points: dict[int, np.ndarray] = {}
+
+        def rays(image_id: int, rows: np.ndarray) -> np.ndarray:
+            if image_id not in points:
+                points[image_id] = d.read_keypoints(image_id)[:, :2].astype(float)
+            xy = placed[names[image_id]].camera.cam_from_img(points[image_id][rows])
+            return np.c_[xy, np.ones(len(xy))]
+
+        for pair, geometry in zip(*d.read_two_view_geometries()):
+            a, b = pycolmap.pair_id_to_image_pair(pair) if isinstance(pair, (int, np.integer)) else pair
+            va, vb, m = video_of(names[a]), video_of(names[b]), geometry.inlier_matches
+            if va == vb or len(m) < LINK_LEAST or names[a] not in placed or names[b] not in placed:
+                continue
+            rel = placed[names[b]].cam_from_world() * placed[names[a]].cam_from_world().inverse()
+            x, y, z = rel.translation / (np.linalg.norm(rel.translation) or 1.0)
+            E = np.array([[0, -z, y], [z, 0, -x], [-y, x, 0]]) @ rel.rotation.matrix()
+            p, q = rays(a, m[:, 0]), rays(b, m[:, 1])
+            lq, lp = p @ E.T, q @ E
+            off = np.abs((q * lq).sum(1)) / np.sqrt(lq[:, 0] ** 2 + lq[:, 1] ** 2 + lp[:, 0] ** 2 + lp[:, 1] ** 2)
+            fits = float(np.mean(off * placed[names[b]].camera.focal_length_x < LINK_NEAR)) >= 0.5
+            for v in (va, vb):
+                out[v]["links"] += 1
+                out[v]["agree"] += fits
+    return out
 
 
 def run_sfm(
@@ -72,6 +125,7 @@ def run_sfm(
         raise RuntimeError(f"need at least 3 frames in {ws.frames}, found {len(frames)}")
     names = [f.name for f in frames]
 
+    before = _centres(load_reconstruction(ws)) if len(by_video(names)) > 1 and (ws.sparse / "images.bin").exists() else {}
     if ws.colmap.exists():
         shutil.rmtree(ws.colmap)
     ws.colmap.mkdir(parents=True)
@@ -95,10 +149,13 @@ def run_sfm(
     device = pycolmap.Device.cuda if gpu else pycolmap.Device.cpu
     # Hand-held video: one physical camera, so share intrinsics across all frames.
     log.info("extracting SIFT features from %d frames (%s)", len(frames), "GPU" if gpu else "CPU")
-    pycolmap.extract_features(
-        db, ws.frames, image_names=names, camera_mode=pycolmap.CameraMode.SINGLE,
-        reader_options=reader, extraction_options=extraction, device=device,
-    )
+    # Each video is one, though: another phone, another zoom, or held the other way.
+    videos = by_video(names)
+    for of_video in videos.values():
+        pycolmap.extract_features(
+            db, ws.frames, image_names=of_video, camera_mode=pycolmap.CameraMode.SINGLE,
+            reader_options=reader, extraction_options=extraction, device=device,
+        )
 
     if matcher == "exhaustive":
         log.info("exhaustive matching (%d pairs)", len(names) * (len(names) - 1) // 2)
@@ -110,7 +167,7 @@ def run_sfm(
         seq.overlap = overlap
         seq.quadratic_overlap = True
         pycolmap.match_sequential(db, pairing_options=seq, device=device)
-        pairs = _loop_pairs(names, loop_stride, overlap)
+        pairs = [p for of_video in videos.values() for p in _loop_pairs(of_video, loop_stride, overlap)] + _pairs_across(videos)
     if pairs:
         pair_file = ws.colmap / "loop_pairs.txt"
         pair_file.write_text("".join(f"{a} {b}\n" for a, b in pairs))
@@ -132,6 +189,19 @@ def run_sfm(
         if alt is not None and alt.num_reg_images() > recon.num_reg_images():
             recon, mapper, n_models = alt, "incremental", alt_models
         log.info("keeping %s model with %d frames", mapper, recon.num_reg_images())
+    joined = _videos_in(db, recon, videos, before)
+    if mapper == "global" and _disagree(joined):
+        # The global mapper weighs all the ties at once, and a few false ones can bend it where the videos share little.
+        # The incremental one adds a picture at a time and drops what does not fit: slower, but it can get these right.
+        log.warning("the videos don't join with the global mapper, trying incremental too")
+        try:
+            alt, alt_models = _map(db, ws.frames, ws.colmap / "sparse_incremental", "incremental")
+            theirs = _videos_in(db, alt, videos, before)
+        except RuntimeError:
+            theirs = None
+        if theirs and not _disagree(theirs):
+            recon, mapper, n_models, joined = alt, "incremental", alt_models, theirs
+        log.info("keeping %s model with %d frames", mapper, recon.num_reg_images())
 
     ws.sparse.mkdir(parents=True, exist_ok=True)
     recon.write(ws.sparse)
@@ -142,7 +212,7 @@ def run_sfm(
         shutil.rmtree(ws.dense)
     pycolmap.undistort_images(ws.dense, ws.sparse, ws.frames)
 
-    cam = next(iter(recon.cameras.values()))
+    cam = min(recon.images.values(), key=lambda i: i.name).camera  # the first video's
     fx, fy = cam.focal_length_x, cam.focal_length_y
     info = {
         "mapper": mapper,
@@ -160,8 +230,52 @@ def run_sfm(
         "unregistered": sorted(set(names) - {img.name for img in recon.images.values() if img.has_pose}),
         "camera_path": camera_path_from_reconstruction(recon, names),
     }
+    if joined:
+        info["videos"] = joined
     log.info("SfM: %s", info)
     return info
+
+
+def _centres(recon: pycolmap.Reconstruction) -> dict[str, np.ndarray]:
+    return {i.name: i.projection_center() for i in recon.images.values() if i.has_pose}
+
+
+def bent(before: dict[str, np.ndarray], now: dict[str, np.ndarray]) -> float | None:
+    """How far the cameras are from where an earlier model had them, once one is laid on the other: what three quarters of
+    them stay within, over the usual distance between them (0 to 1 and more). None if too few are in both."""
+    names = sorted(set(before) & set(now))
+    if len(names) < PATH_MIN_CAMERAS:
+        return None
+    X, Y = np.array([now[n] for n in names]), np.array([before[n] for n in names])
+    size = float(np.median(np.linalg.norm(Y - np.median(Y, axis=0), axis=1)))
+    if not size > 0:
+        return None
+    options = pycolmap.RANSACOptions()
+    options.max_error, options.random_seed = 0.05 * size, 0
+    found = pycolmap.estimate_sim3d_robust(X, Y, options)
+    if not found:
+        return 1.0  # no half of them agrees on any way to lay it
+    T = found if isinstance(found, pycolmap.Sim3d) else found["tgt_from_src"]  # by version
+    return float(np.percentile(np.linalg.norm(np.array([T * x for x in X]) - Y, axis=1), 75) / size)
+
+
+def _videos_in(db: Path, recon: pycolmap.Reconstruction, videos: dict[int, list[str]], before: dict[str, np.ndarray]) -> list[dict]:
+    """How each of several videos sits in the model (the manifest's "videos"); nothing for a scan with one. ``before``: the
+    cameras of the model there was; ``bent``: how far the new one moved those of a video that was in it."""
+    if len(videos) < 2:
+        return []
+    now, ties, out = _centres(recon), links_across(db, recon), []
+    for n, own in videos.items():
+        moved = bent({k: c for k, c in before.items() if k in own}, now)
+        out.append({"number": n, "frames": len(own), "registered": sum(x in now for x in own), **ties.get(n, {"links": 0, "agree": 0}),
+                    **({} if moved is None else {"bent": round(moved, 3)})})
+    return out
+
+
+def _disagree(videos: list[dict]) -> bool:
+    from .checks import apart_diag
+
+    return apart_diag({"videos": videos}) is not None
 
 
 def _map(db: Path, image_dir: Path, out: Path, mapper: str) -> pycolmap.Reconstruction:
@@ -194,11 +308,12 @@ def camera_path_from_reconstruction(recon: pycolmap.Reconstruction, names: list[
     included); by default the model's own images, sorted by name."""
     centres = {img.name: img.projection_center() for img in recon.images.values() if img.has_pose}
     names = names if names is not None else sorted(centres)
-    return camera_path_check([centres.get(n) for n in names], names)
+    starts = [i for i in range(1, len(names)) if video_of(names[i]) != video_of(names[i - 1])]
+    return camera_path_check([centres.get(n) for n in names], names, starts=starts)
 
 
 def camera_path_check(centres: list, names: list[str] | None = None, jump_factor: float = PATH_JUMP_FACTOR,
-                      far_factor: float = PATH_FAR_FACTOR) -> dict:
+                      far_factor: float = PATH_FAR_FACTOR, starts: list[int] = ()) -> dict:
     """Breaks in the camera path: a pure function of the camera centres, one per keyframe in keyframe
     order (``None`` for a keyframe SfM could not place).
 
@@ -214,7 +329,8 @@ def camera_path_check(centres: list, names: list[str] | None = None, jump_factor
       are given, and no jumps or far cameras (their ratios would be against a median step of ~0).
 
     Keyframes are given by their position in the list (``frame_00062.jpg`` is 62). Ratios are
-    rounded; ``ok`` is False when anything was flagged."""
+    rounded; ``ok`` is False when anything was flagged. ``starts``: the keyframes where another video begins: between
+    those and the ones before, the camera was carried from one place to another, which is no step."""
     idx = [i for i, c in enumerate(centres) if c is not None]
     out = {"cameras": len(idx), "checked": False, "ok": True, "median_step": None, "max_step_ratio": None,
            "usual_distance": None, "max_far_ratio": None, "jump_factor": jump_factor, "far_factor": far_factor,
@@ -222,8 +338,9 @@ def camera_path_check(centres: list, names: list[str] | None = None, jump_factor
     if len(idx) < PATH_MIN_CAMERAS:
         return out
     C = np.asarray([centres[i] for i in idx], dtype=float)
-    span = np.diff(idx)
-    steps = np.linalg.norm(np.diff(C, axis=0), axis=1) / span
+    within = [k for k in range(len(idx) - 1) if not any(idx[k] < s <= idx[k + 1] for s in starts)]
+    span = np.diff(idx)[within]
+    steps = np.linalg.norm(np.diff(C, axis=0), axis=1)[within] / span
     median = float(np.median(steps))
     dist = np.linalg.norm(C - np.median(C, axis=0), axis=1)
     usual = float(np.percentile(dist, 75))
@@ -254,7 +371,7 @@ def camera_path_check(centres: list, names: list[str] | None = None, jump_factor
     def name(i):
         return names[i] if names else None
 
-    jumps = [{"from": idx[k], "to": idx[k + 1], "ratio": round(float(ratio[k]), 1)}
+    jumps = [{"from": idx[within[k]], "to": idx[within[k] + 1], "ratio": round(float(ratio[k]), 1)}
              for k in np.flatnonzero(ratio > jump_factor)]
     far = [{"keyframe": idx[k], "ratio": round(float(far_ratio[k]), 1)} for k in np.flatnonzero(far_ratio > far_factor)]
     for j in jumps:

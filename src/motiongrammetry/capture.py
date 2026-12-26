@@ -52,6 +52,7 @@ def measure(ws: Workspace) -> dict:
            "motion": (f.get("total_motion_widths") or 0) / samples, "samples": samples, "path": {}, "cams": [], "object": None, "masked": None}
     if not (ws.sparse / "images.bin").exists() or not s:
         return out
+    out["videos"] = len(f.get("videos") or [1])
     out.update(placed=s.get("registered") or 0, path=s.get("camera_path") or {}, masked=bool(s.get("masked_features")))
     if out["placed"] >= 3:
         out.update(sides(ws))
@@ -147,6 +148,8 @@ def decide(m: dict, check: dict | None = None) -> dict:
     def say(verdict, reason, title="", text="", card="", tip="", gap=None):
         return {"verdict": verdict, "reason": reason, "title": title, "text": text, "card": card, "tip": tip, "gap": gap,
                 "cams": cams if m["object"] == "masks" else [], "pictures": n > 0, "buildable": placed >= BUILD_FROM,
+                # What is missing can be filmed on its own and added (web/videos.py)
+                "fill": reason == "side",
                 # A turning object looks like this too, as long as its cameras are not placed by the object alone
                 "turned": reason in ("still", "not-placed") and (coverage != "turntable" or m.get("masked") is False),
                 "numbers": {"keyframes": n, "placed": placed, "blurred": round(m["blurred"], 2), "motion": round(m["motion"], 3)}}
@@ -172,7 +175,7 @@ def decide(m: dict, check: dict | None = None) -> dict:
     if where and 360 - where[0] < MIN_ARC and coverage != "turntable" and (check or {}).get("subject") != "drone":
         return say(*still)
     if where and coverage == "around" and where[0] >= GAP_WIDE:
-        return say("gap", "side", *_side_missing(where, cams, seen, n, not (check or {}).get("coverage")), gap={"from": where[1], "to": where[2]})
+        return say("gap", "side", *_side_missing(where, cams, seen, n, not (check or {}).get("coverage"), m.get("videos", 1) > 1), gap={"from": where[1], "to": where[2]})
     broken = _broken(path, cams)
     if broken:
         return say("gap", "break", "The pictures don't connect", f"Between pictures {broken[0] + 1} and {broken[1] + 1} the camera moved "
@@ -201,13 +204,13 @@ def _broken(path: dict, cams: list[dict]) -> tuple[int, int] | None:
     return None
 
 
-def _side_missing(where, cams, seen, n, unsaid) -> tuple[str, str, str, str]:
+def _side_missing(where, cams, seen, n, unsaid, several=False) -> tuple[str, str, str, str]:
     """Title, text, the card's words and the tip for a gap in the circle, with its cause as far as it shows."""
     size, a0, a1 = where
     side = side_of(a0 + size / 2)
     inside = [c for c in cams if not c["seen"] and 0 < (c["a"] - a0) % 360 < size]
     edges = [next(c["k"] for c in seen if c["a"] % 360 == a) for a in (a0, a1)]
-    ends = max(edges) - min(edges) > 0.8 * n  # between the first pictures and the last ones: never filmed
+    ends = max(edges) - min(edges) > 0.8 * n and not several  # between the first pictures and the last ones: never filmed
     hole = "The model will have a hole or a blurry patch there."
     if size > 180:
         title, card = "Only one side was filmed", "only one side was filmed"
@@ -218,7 +221,7 @@ def _side_missing(where, cams, seen, n, unsaid) -> tuple[str, str, str, str]:
             text = f"The object was out of the picture while you passed {side}. {hole}"
         elif ends:
             text = f"You stopped before going all the way around: {side} was not filmed. {hole}"
-        elif max(edges) - min(edges) > 0.05 * n:  # e.g. from the middle to one side, back, and to the other
+        elif several or max(edges) - min(edges) > 0.05 * n:  # e.g. from the middle to one side, back, and to the other
             text = f"The pictures don't go all the way around: {side} was not filmed. {hole}"
         else:
             text = f"There are no usable pictures of {side}: you may have passed it too quickly. {hole}"

@@ -81,8 +81,21 @@ def _options(a: argparse.Namespace) -> dict:
 def cmd_stage(a: argparse.Namespace) -> int:
     from .pipeline import run_stage
 
-    ws = Workspace(a.work)
-    return run_stage(ws, a.cmd, _options(a), getattr(a, "video", None))
+    ws, o, video = Workspace(a.work), _options(a), getattr(a, "video", None)
+    if getattr(a, "videos_json", None):  # used by the web UI: every video of the scan
+        video = {int(n): v for n, v in json.loads(a.videos_json).items()}
+    elif getattr(a, "add", False):  # beside the keyframes there are
+        from .frames import MOST_VIDEOS, by_video
+
+        there = by_video([f.name for f in ws.frame_paths()])
+        if not there:
+            raise RuntimeError(f"{ws.root} has no keyframes yet: run frames without --add for the first video")
+        if max(there) >= MOST_VIDEOS:
+            raise RuntimeError(f"a scan can have up to {MOST_VIDEOS} videos")
+        video = {**dict.fromkeys(there), max(there) + 1: video}
+    if getattr(a, "keep", False):
+        o["masks_kept"] = True
+    return run_stage(ws, a.cmd, o, video)
 
 
 def cmd_check(a: argparse.Namespace) -> int:
@@ -344,6 +357,11 @@ def build_parser() -> argparse.ArgumentParser:
         sp = sub.add_parser(stage, help=helps[stage])
         if stage == "frames":
             sp.add_argument("video")
+            sp.add_argument("--add", action="store_true", help="add this video's keyframes to those there are, to fill a side "
+                            "that is missing (then run mask --keep and sfm); without it they are replaced")
+            sp.add_argument("--videos-json", help=argparse.SUPPRESS)
+        if stage == "mask":
+            sp.add_argument("--keep", action="store_true", help="keep the masks there are: only keyframes without one")
         sp.add_argument("work", help="workspace folder")
         _add_options(sp, [stage])
         sp.set_defaults(fn=cmd_stage)

@@ -68,6 +68,7 @@ SHORT = {
     "disconnected": ("Cameras in separate groups", "Only the largest group is used."),
     "camera-path-jump": ("Camera path broken", "Some views don't connect."),
     "cameras-far-away": ("Photos placed far away", "Some photos are far from the others."),
+    "video-apart": ("A video doesn't join", "Too little in common with the other videos."),
     "cameras-collapsed": ("Camera movement not found", "Many photos sit on top of each other."),
     "mesh-empty": ("Raw mesh almost empty", "Very few faces were built."),
     "dense-sparse": ("Few dense points", "Plain surfaces, or a low resolution?"),

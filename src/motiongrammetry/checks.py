@@ -190,13 +190,17 @@ def _masks_changed_since_sfm(ws: Workspace) -> bool:
 
 
 # ---- pre-flight -----------------------------------------------------------------------------
-def preflight(stage: str, ws: Workspace, o: dict, video: str | None = None) -> list[Diag]:
+def preflight(stage: str, ws: Workspace, o: dict, video: str | dict | None = None) -> list[Diag]:
     return {"frames": _pre_frames, "mask": _pre_mask, "sfm": _pre_sfm, "mvs": _pre_mvs, "vggt": _pre_vggt,
             "clean": _pre_clean, "texture": _pre_texture}[stage](ws, o, video)
 
 
 def _pre_frames(ws, o, video):
     import cv2
+
+    if isinstance(video, dict):  # several videos (frames.extract_videos): the ones to read
+        return [d for v in video.values() if v for d in _pre_frames(ws, o, v)] or \
+            ([] if ws.frame_paths() else [error("no-video", "no input video given")])
 
     if not video:
         return [error("no-video", "no input video given")]
@@ -439,8 +443,36 @@ def _gate_mask(ws, r, o):
     return d
 
 
+JOIN_PLACED = 0.5  # of an added video's keyframes placed in the model
+JOIN_AGREE = 0.7   # of the picture pairs that tie it to the others fit the model (sfm.links_across)
+JOIN_LINKS = 6     # such pairs, at least
+JOIN_BENT = 0.1    # how far the cameras there were may move to make room for it (sfm.bent)
+
+
+def apart_diag(r: dict) -> Diag | None:
+    """Whether the scan's added videos join the others, from the manifest's "sfm" entry: None if they do."""
+    for v in r.get("videos") or []:
+        n, frames = v["registered"], max(v["frames"], 1)
+        name = "the first video" if v["number"] == 1 else f"video {v['number']}"
+        hint = ("film it again so that it begins and ends where another video filmed already, from about the same distance, in the "
+                "same light, and don't move the object in between; matcher exhaustive can find more in common")
+        if n / frames < JOIN_PLACED:
+            return warn("video-apart", f"only {n} of {frames} pictures of {name} could be placed with the others", hint,
+                        line=f"Only {n} of {frames} pictures of {name} were placed.")
+        if v["agree"] < JOIN_LINKS or v["agree"] < JOIN_AGREE * v["links"]:
+            return warn("video-apart", f"{name} has too little in common with the others to tell where it belongs ({v['agree']} of "
+                        f"{v['links']} pairs of pictures agree)", hint, line="Too little in common to tell where it belongs.")
+        if v.get("bent", 0) > JOIN_BENT:
+            return warn("video-apart", f"placing the videos together moved the cameras of {name}, so one of them is in the wrong place", hint,
+                        line=f"The cameras of {name} no longer fit.")
+    return None
+
+
 def _gate_sfm(ws, r, o):
     d = []
+    apart = apart_diag(r)
+    if apart:
+        d.append(apart)
     ratio = r["registered"] / max(r["frames"], 1)
     hints = "try the low-texture preset, matcher exhaustive, mapper incremental, or more keyframes"
     if ratio < 0.5:
