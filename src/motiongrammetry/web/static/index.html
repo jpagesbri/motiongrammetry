@@ -344,6 +344,7 @@
 <link rel="stylesheet" href="/notes.css">
 <link rel="stylesheet" href="/pagehelp.css">
 <link rel="stylesheet" href="/viewsettings.css">
+<link rel="stylesheet" href="/shapes.css">
 <link rel="stylesheet" href="/phone.css" id="phoneCss" media="(max-width: 700px), (max-height: 500px) and (pointer: coarse)">  <!-- the phone layout, and when it applies (phone.js reads it here) -->
 <script type="importmap">
 { "imports": {
@@ -420,6 +421,7 @@
               <div class="layers" id="layers">
                 <div id="layerRows"></div>
                 <button type="button" class="sizeline" id="sizeBtn" hidden></button>
+                <button type="button" class="sizeline" id="shapesBtn" hidden title="Find the flat faces, cylinders and spheres the scan is made of, and measure them"></button>
                 <div id="vsParts" hidden>  <!-- moved into View options and the sphere row (viewsettings.js) -->
                   <label id="ptRow" hidden title="the size of the sparse points and the dense cloud (← → when focused)">Point size <input type="range" id="ptSize" min="0.3" max="4" step="0.1" value="1" aria-label="point size"><span class="val" id="ptVal">1.0×</span></label>
                   <button type="button" class="btn ibtn" id="orientBtn" title="Orientation &amp; origin: set which way is up and where the origin is, for every export and for printing" aria-label="Orientation and origin"></button>
@@ -429,7 +431,7 @@
             <div class="loading" id="loading">loading…</div>
             <div class="stats" id="stats"></div>
           </main>
-          <div class="pvside" id="pvSide" hidden>  <!-- only while orienting or setting the real size -->
+          <div class="pvside" id="pvSide" hidden>  <!-- only while orienting, setting the real size or looking at shapes -->
             <section id="orientHome" hidden></section>
             <section id="sizeHome" hidden>
               <div class="orient" id="sizePanel">
@@ -445,6 +447,7 @@
                 <div class="muted" id="szMsg" style="font-size:12px;margin-top:6px" aria-live="polite"></div>
               </div>
             </section>
+            <section id="shapesHome" hidden></section>
           </div>
           <div class="film" id="film" tabindex="-1">
             <div class="film-head">
@@ -511,6 +514,7 @@ import { openExport, exportHooks } from '/export.js';
 import { pageHelp, hint, inText } from '/pagehelp.js';
 import { icon } from '/icons.js';
 import { viewSettings, holesOption, holesCount } from '/viewsettings.js';
+import { shapesPanel } from '/shapes.js';
 import { phone } from '/phone.js';
 import { phoneScan } from '/phonescan.js';
 import { openPathView, pathViewOpen, flagIcon } from '/camerapath.js';
@@ -613,6 +617,15 @@ scene3.add(pivot);
 const root = new THREE.Group();
 root.matrixAutoUpdate = false;
 pivot.add(root);
+const shapes = shapesPanel({ THREE, home: $('shapesHome'), api, root, render, look: lookFrom, scan: () => current,
+  onToggle: () => { sideShown(!$('orientHome').hidden); $('shapesBtn').classList.toggle('on', shapes.on); $('shapesBtn').setAttribute('aria-expanded', shapes.on); },
+  pick: (e, objs) => {
+    const b = renderer.domElement.getBoundingClientRect();
+    picker.setFromCamera(new THREE.Vector2((e.clientX - b.left) / b.width * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1), camera);
+    root.updateMatrixWorld(true);
+    return picker.intersectObjects(objs, false)[0];
+  },
+  openPhoto: (name) => { const k = wsState.frames.indexOf(name); if (k >= 0) openFrame(k); }, setSize: () => sizeOpen() });
 let sceneT = new THREE.Matrix4(), autoT = new THREE.Matrix4();
 const layerObj = {};                       // name -> Object3D
 let extent = 1, camData = [], camLines = null, selCam = -1;
@@ -764,6 +777,7 @@ function cameraAt(e) {
 function tapModel(e) {  // on a phone (phoneviews.js): the floor being chosen, or a camera, which opens its photo
   if (OR.picking) return floorAt(e);
   if (SZ.open) return sizePick(e);
+  if (shapes.on) return shapes.tap(e);
   const i = OR.active ? -1 : cameraAt(e), k = i < 0 ? -1 : wsState.frames.indexOf(camData[i].name);
   if (k >= 0) { highlightCamera(i); openFrame(k); }
 }
@@ -832,6 +846,7 @@ async function capturePreview() {
   const name = current, hide = ['cameras', 'sparse', 'dense'].filter((k) => layerObj[k]?.visible);
   hide.forEach((k) => { layerObj[k].visible = false; });
   const gridOn = grid.visible; grid.visible = false; SZ.marks.visible = false;
+  const coloured = shapes.object.visible; shapes.object.visible = false;
   // Frame the model, seen from the current direction, so it fills the thumbnail.
   const sphere = new THREE.Box3().setFromObject(layerObj[meshes[0]], true).getBoundingSphere(new THREE.Sphere());
   const shot = persp.clone(), dir = camera.position.clone().sub(controls.target).normalize();  // thumbnails in perspective
@@ -853,7 +868,7 @@ async function capturePreview() {
   g.drawImage(src, (src.width - sw) / 2, (src.height - sh) / 2, sw, sh, 0, 0, W, H);
   hide.forEach((k2) => { layerObj[k2].visible = true; });
   if (hidden) renderer.setSize(view.clientWidth, view.clientHeight, false);
-  grid.visible = gridOn; SZ.marks.visible = SZ.open; render();
+  grid.visible = gridOn; SZ.marks.visible = SZ.open; shapes.object.visible = coloured; render();
   const blob = await new Promise((ok) => cv.toBlob(ok, 'image/jpeg', 0.82));
   try { await fetch(`/api/workspaces/${name}/preview`, { method: 'POST', body: blob }); refreshList(); } catch {}
 }
@@ -1190,8 +1205,8 @@ async function restOnHull(objs) {
 let downAt = null;  // (on a phone: tapModel)
 renderer.domElement.addEventListener('pointerdown', (e) => { downAt = [e.clientX, e.clientY]; });
 renderer.domElement.addEventListener('pointerup', (e) => {
-  if ((OR.picking || SZ.open) && downAt && !phone.on && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) < 5) {
-    if (OR.picking) floorAt(e); else if (e.button === 0) sizePick(e);
+  if ((OR.picking || SZ.open || shapes.on) && downAt && !phone.on && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) < 5) {
+    if (OR.picking) floorAt(e); else if (e.button === 0) (SZ.open ? sizePick : shapes.tap)(e);
   }
   downAt = null;
 });
@@ -1247,12 +1262,12 @@ function orientUi() {
 // The Preview's side column holds the orientation tools, and shows only while they are open.
 function sideShown(on) {
   $('orientHome').hidden = !on;
-  const any = on || SZ.open;  // the Real size panel has the same place
+  const any = on || SZ.open || shapes.on;  // the Real size and Shapes panels have the same place
   $('pvSide').hidden = !any; $('pv3d').classList.toggle('side', any);
 }
 function orientHome() {  // the panel's place outside the assistant: the Preview's side column
   if (placed) return;
-  if (orientOpen) sizeClose();
+  if (orientOpen) { sizeClose(); shapes.close(); }
   const panel = $('orientPanel');
   $('orientHome').appendChild(panel);
   panel.hidden = !(orientOpen || OR.dirty); sideShown(!panel.hidden);
@@ -1260,7 +1275,7 @@ function orientHome() {  // the panel's place outside the assistant: the Preview
   orientUi();
 }
 function mountPlace(viewSlot, toolSlot) {
-  sizeClose();
+  sizeClose(); shapes.close();
   const moved = !isShown('preview');  // side by side: the Preview already shows the model
   if (moved) viewSlot.appendChild(view); else viewSlot.innerHTML = '<div class="hint">the model is in the Preview, on the right</div>';
   toolSlot.appendChild($('orientPanel')); $('orientPanel').hidden = false;
@@ -1349,6 +1364,7 @@ function sizeUi() {
     $('szMsg').textContent = '';
   }
   b.hidden = !wsState?.layers || !['custom', 'textured', 'clean', 'raw'].some((x) => wsState.layers[x]);
+  $('shapesBtn').hidden = !wsState?.layers?.clean && !wsState?.layers?.custom;
   b.className = 'sizeline' + (s?.lapsed ? ' old' : s?.set ? ' set' : '') + (SZ.open ? ' on' : '');
   b.setAttribute('aria-expanded', SZ.open);
   const behind = (x) => (s?.behind || []).includes(x);
@@ -1396,14 +1412,18 @@ function sizeSaved() {  // the points and the length as they were set
   SZ.pts = (s.points || []).map((p) => new THREE.Vector3(...p));
   $('szLen').value = s.length ?? ''; $('szUnit').value = s.unit || $('szUnit').value || 'mm';
 }
-function sizeOpen() {
-  if (SZ.open || !wsState) return;
-  if (OR.dirty || placed) {  // never drops a turned model: its own Save and Cancel decide
-    $('orMsg').textContent = OR.dirty ? 'save or cancel this first, then set the real size' : 'finish placing the model first, then set the real size';
-    return;
+function sideFree(then) {  // the side column for another panel, unless a turned model waits there: its own Save and Cancel decide
+  if (OR.dirty || placed) {
+    $('orMsg').textContent = `${OR.dirty ? 'save or cancel this first' : 'finish placing the model first'}, then ${then}`;
+    return false;
   }
   if (orientOpen) { orientOpen = false; orientHome(); }
   filmPause();
+  return true;
+}
+function sizeOpen() {
+  if (SZ.open || !wsState || !sideFree('set the real size')) return;
+  shapes.close();
   SZ.open = true; $('sizeHome').hidden = false; sideShown(false);
   view.classList.add('measuring'); $('szMsg').textContent = '';
   sizeSaved(); sizeUi();
@@ -1450,6 +1470,25 @@ $('szLen').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stop
 function sizeEsc() {  // one step back: the points picked since, then the panel
   if (SZ.pts.length && !pairSaved()) { sizeSaved(); $('szMsg').textContent = ''; sizeUi(); } else sizeClose();
 }
+
+// ---------------------------------------------------------------- shapes (shapes.js)
+$('shapesBtn').innerHTML = `${icon('cube')}<span>Find shapes</span>`;
+function shapesOpen() {
+  if (shapes.on || !wsState || !sideFree('look for shapes')) return;
+  sizeClose(); shapes.open();
+}
+function lookFrom(at, facing, size) {  // a place on the model, seen from the side it faces, or from where you are
+  root.updateMatrixWorld(true);
+  const p = new THREE.Vector3(...at).applyMatrix4(root.matrixWorld), away = camera.position.clone().sub(controls.target);
+  const far = Math.min(away.length(), 1.6 * size) || size;
+  if (facing) {  // a little from above and the side: straight on, nothing shows how it stands out
+    const f = new THREE.Vector3(...facing).transformDirection(root.matrixWorld), now = away.clone().normalize();
+    away.copy(f).addScaledVector(now.addScaledVector(f, -now.dot(f)), 0.35);
+  }
+  controls.target.copy(p); camera.position.copy(p).addScaledVector(away.normalize(), far);
+  camera.updateProjectionMatrix(); controls.update(); render();
+}
+$('shapesBtn').addEventListener('click', () => (shapes.on ? shapes.close() : shapesOpen()));
 
 // ---------------------------------------------------------------- frame viewer
 // Every keyframe big, with its mask as an overlay, a before/after slider, side by side or alone,
@@ -1705,6 +1744,7 @@ addEventListener('keydown', (e) => {
   }
   if (e.key === 'Escape' && OR.picking) armFloor(false);
   else if (e.key === 'Escape' && SZ.open) sizeEsc();
+  else if (e.key === 'Escape' && shapes.on) shapes.esc();
   else if (e.key.toLowerCase() === 'w') setDisplay(DISPLAYS[(DISPLAYS.indexOf(display) + 1) % DISPLAYS.length]);
   else if (e.key === '5') { proj.set(!camera.isOrthographicCamera); render(); }
 });
@@ -1784,7 +1824,7 @@ async function refreshList() {  // the scans, for the top bar's chooser and the 
 
 async function select(name) {
   filmPause();
-  unmountPlace(); sizeClose();
+  unmountPlace(); sizeClose(); shapes.close();
   if (OR.active) orientEnd(null);
   orientOpen = false; orientHome();
   FV.i = 0; FV.loadedFor = FV.statsFor = null; FV.stats = null;
@@ -1808,7 +1848,7 @@ async function select(name) {
 // No scan open, as when the page is opened without one (the phone's list of scans).
 function deselect() {
   if (!current) return;
-  filmPause(); unmountPlace(); sizeClose();
+  filmPause(); unmountPlace(); sizeClose(); shapes.close();
   if (OR.active) orientEnd(null);
   orientOpen = false; orientHome();
   current = null; wsState = null; jobSnap = null; lastJobStatus = null; lastStageDone = ''; lastVersion = null; layerDefaultsFor = null;
@@ -1829,6 +1869,7 @@ async function refreshState(beforeScene, wait = true) {
   await refreshHistory();
   if (current !== name) return;
   setScan(current);
+  shapes.refresh();  // its mesh or its real size may be others
   renderStages(); renderRail();
   renderFilm();
   beforeScene?.();
@@ -3089,7 +3130,7 @@ mobile = phoneScan({
     layoutG(); if (current) renderRun();
   },
   // 3D and Photos (phoneviews.js)
-  onPhone: () => phone.on, tapModel, showLayer, switchLayer, setDisplay, layerOn, orient: () => $('orientBtn').click(), size: () => $('sizeBtn').click(), sizeText: () => $('sizeBtn').textContent.trim(),
+  onPhone: () => phone.on, tapModel, showLayer, switchLayer, setDisplay, layerOn, orient: () => $('orientBtn').click(), size: () => $('sizeBtn').click(), shapes: () => $('shapesBtn').click(), get canShapes() { return !$('shapesBtn').hidden; }, sizeText: () => $('sizeBtn').textContent.trim(),
   get display() { return display; }, get orientDirty() { return OR.dirty; },
   photo: { FV, flags: fvFlags, draw: fvDraw, step: fvStep, beside: fvBeside, geom: fvGeom, zoomAt: fvZoomAt },
   runStages: (stages, join) => runStages(stages, true, join), options: runOptions, modeOf: modeFor,
@@ -3099,7 +3140,7 @@ mobile = phoneScan({
     return t0 != null ? daySpan(t0, nowSod()) : j?.start ? Math.max(0, Date.now() / 1000 - j.start) : 0;
   },
 });
-// deep links (help page, screenshots): ?tab=run|preview &pv=3d|frames &pane=pipeline|log|outputs (= open=export) &open=export|assist|orient|size
+// deep links (help page, screenshots): ?tab=run|preview &pv=3d|frames &pane=pipeline|log|outputs (= open=export) &open=export|assist|orient|size|shapes
 if (params.get('tab')) gtab = params.get('tab');
 if (params.get('pv')) pvMode = params.get('pv');
 if (params.get('pane') === 'outputs') { gtab = 'preview'; pvMode = '3d'; }  // an old link to the outputs: the Export window, below
@@ -3118,6 +3159,7 @@ const deep = ['tab', 'pv', 'pane', 'page', 'open'].some((k) => params.get(k));
   }
   if (params.get('open') === 'orient') { showG('preview'); showPv('3d'); orientOpen = true; orientHome(); }
   if (params.get('open') === 'size') { showG('preview'); showPv('3d'); sizeOpen(); }
+  if (params.get('open') === 'shapes') { showG('preview'); showPv('3d'); shapesOpen(); }
 }).catch((e) => console.error(e));
 poll();
 </script>

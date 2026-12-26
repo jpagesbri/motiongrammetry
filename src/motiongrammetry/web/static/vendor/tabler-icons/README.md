@@ -26,7 +26,7 @@ copied unchanged, so the app works offline.
 | `list-check.svg` | `list-check` | Phone: the Progress tab |
 | `camera.svg` | `camera` | Phone, 3D: show where you filmed from |
 | `adjustments-horizontal.svg` | `adjustments-horizontal` | Phone, 3D: look and options |
-| `cube.svg` | `cube` | Phone: the 3D tab, See it in 3D |
+| `cube.svg` | `cube` | Preview layers: Find shapes; phone: the 3D tab, See it in 3D, Find shapes |
 | `photo.svg` | `photo` | Phone: the Photos tab |
 | `video.svg` | `video` | Phone: Film it now, Film again |
 | `folder.svg` | `folder` | Phone: Choose a video |
