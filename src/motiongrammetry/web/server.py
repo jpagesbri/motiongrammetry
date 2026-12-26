@@ -13,7 +13,9 @@ Preview data is served in the raw SfM frame together with one 4x4 "scene" transf
   POST /api/workspaces/<ws>/upload          start, continue or finish sending its video; PUT: a piece of it;
                                             POST .../upload/discard (all in uploads.py). 507 when the video would
                                             not fit with UPLOAD_RESERVE left for processing
-  POST /api/workspaces/<ws>/video/remove    {"video": <file name>} -> only the uploaded video goes, results stay
+  POST /api/workspaces/<ws>/video/remove    {"video": <file name>} -> only the uploaded video goes, results stay (all of
+                                            them, for a scan with several)
+  POST /api/workspaces/<ws>/video/take-out  {"number": 2} -> an added video goes, with its keyframes (videos.py)
   GET  /api/upload-check?size=N[&scan=<ws>] would an upload of N bytes be taken: {"ok", "error", "need", "free"};
                                             the pages ask before they create a scan or send anything
   GET  /api/workspaces/<ws>/state           stages, manifest, frames, layers (and which are outdated)
@@ -23,6 +25,8 @@ Preview data is served in the raw SfM frame together with one 4x4 "scene" transf
                                             "check": {"subject", "coverage"} (advice.py's keys, or null) judges the
                                             capture once the cameras are placed (capture.py): a good one goes on by
                                             itself, the others stop there, status "paused", until you choose
+                                            "join": true adds the uploaded video that waits to the others (videos.py):
+                                            the scan changes only if they join, else status "paused", code "video-apart"
   POST /api/workspaces/<ws>/answers         {"options", "check"}: what was filmed and how, said while its video is
                                             still arriving or its capture is being checked: used from there on
   POST /api/workspaces/<ws>/cancel
@@ -106,9 +110,11 @@ from urllib.parse import parse_qs, unquote, urlparse
 import numpy as np
 
 from .. import capture, exports
-from ..diagnostics import EXIT_CANCELLED, EXIT_GATE, EXIT_PREFLIGHT
+from ..checks import apart_diag
+from ..diagnostics import EXIT_CANCELLED, EXIT_GATE, EXIT_PREFLIGHT, warn
 from ..workspace import RAW_MESH, STAGES, UPSTREAM, Workspace
 from .uploads import PART, RECORD, UPLOAD_RESERVE, Refused, Uploads, remove_tree  # noqa: F401
+from .videos import CAPTURE, JOINING, STEPS, Videos
 
 log = logging.getLogger(__name__)
 
@@ -118,8 +124,7 @@ NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 # What a duplicate copies per stage. Frames and masks always; the reconstruction on request.
 STAGE_DIRS = {"frames": ["frames"], "mask": ["masks"], "sfm": ["colmap", "dense"], "mvs": ["mvs"], "vggt": ["vggt"]}
 LAYOUT_PREVIOUS = ".layout-previous"  # in mesh/custom/: the texture layout the last rebuild replaced
-CAPTURE = "capture.json"              # in .ui/: the capture check's verdict (App.capture)
-UI_FILES = {"meta.json", "last_run.log", "preview.jpg", "cache", "exports", "layout-preview", CAPTURE, PART, RECORD}  # .ui/'s own names
+UI_FILES = {"meta.json", "last_run.log", "preview.jpg", "cache", "exports", "layout-preview", CAPTURE, PART, RECORD, JOINING}  # .ui/'s own names
 
 # Progress patterns found in stage output (mg logging, COLMAP glog, OpenMVS).
 PROGRESS = [
@@ -218,8 +223,11 @@ class Job:
     """One pipeline run on one workspace: stages executed in order as subprocesses."""
 
     def __init__(self, ws: Workspace, stages: list[str], options: dict, video: str | None,
-                 pause_on: list[str] | None = None, check: dict | None = None):
+                 pause_on: list[str] | None = None, check: dict | None = None, join: Videos | None = None):
         self.ws = ws
+        # Adding a video (join): its first three steps work in a folder of their own, not in the scan, until it is known
+        # that the videos join.
+        self.join, self.work = join, ws
         # The capture check: what was filmed and how, or None for a run without it. Its verdict decides here,
         # not in a page, whether the run goes on, so the phone can be locked or away.
         self.check = check
@@ -230,7 +238,7 @@ class Job:
         self.paused: dict | None = None
         self.stages = stages
         self.options = options
-        self.video = video
+        self.video: str | dict | None = video
         self.status = "running"
         self.current: str | None = None
         self.info = {s: {"status": "queued", "progress": None, "step": None, "start": None, "end": None}
@@ -262,8 +270,10 @@ class Job:
         python = os.environ.get("MG_VGGT_PYTHON") if stage == "vggt" else None
         cmd = [python if python and Path(python).exists() else sys.executable, "-m", "motiongrammetry.cli", stage]
         if stage == "frames":
-            cmd.append(self.video or "")
-        cmd.append(str(self.ws.root))
+            cmd += ["-", "--videos-json", json.dumps(self.video)] if isinstance(self.video, dict) else [self.video or ""]
+        if stage == "mask" and self.joining:
+            cmd.append("--keep")
+        cmd.append(str(self.work.root))
         opts = {k: v for k, v in self.options.items() if k != "preset" and v not in (None, "")}
         if opts:
             cmd += ["--options-json", json.dumps(opts)]
@@ -271,13 +281,22 @@ class Job:
             cmd += ["--preset", self.options["preset"]]
         return cmd
 
+    @property
+    def joining(self) -> bool:
+        """Whether it is still open that the added video joins the others."""
+        return self.work is not self.ws
+
     def _run(self) -> None:
         try:
+            if self.join:
+                self.work, self.video = self.join.begin(self.ws)
             self._run_stages()
         except Exception as e:  # e.g. the interpreter or video vanished
             self._emit(f"=== runner error: {e}")
             self.status = "failed"
         finally:
+            if self.joining:
+                self.join.drop(self.ws, self.work)
             self.ended = time.time()
             _persist_log(self)
 
@@ -296,10 +315,12 @@ class Job:
             rc = self.proc.wait()
             st["end"] = time.time()
             st["exit_code"] = rc
-            last = next((h for h in reversed(self.ws.history()) if h["stage"] == stage), {})
+            last = next((h for h in reversed(self.work.history()) if h["stage"] == stage), {})
             st["log"] = last.get("log")
             st["diagnostics"] = last.get("diagnostics") or []
-            if self.check is not None and not self.capture and not self.cancelled and rc in (0, EXIT_GATE):
+            if self.joining and stage == "sfm" and not self.cancelled and rc in (0, EXIT_GATE) and not self._joined(st, rc == 0):
+                return self._pause(stage, ["video-apart"], self.stages[i + 1:])
+            if self.check is not None and not self.capture and not self.cancelled and not self.joining and rc in (0, EXIT_GATE):
                 self._judge(stage)
             status = {0: "done", EXIT_GATE: "gate-failed", EXIT_PREFLIGHT: "preflight-failed",
                       EXIT_CANCELLED: "cancelled"}.get(rc, "failed")
@@ -324,6 +345,25 @@ class Job:
                 return self._pause(stage, codes, self.stages[i + 1:])
         self.current = None
         self.status = "cancelled" if self.cancelled else "done"
+
+    def _joined(self, st: dict, passed: bool) -> bool:
+        """The cameras of all the videos were looked for: if they join, the result becomes the scan's. Not if fewer of
+        the cameras it had are placed now, or the step's own checks refuse the result."""
+        made, had = self.work.load_manifest().get("sfm") or {}, (self.ws.load_manifest().get("sfm") or {}).get("registered") or 0
+        apart = apart_diag(made)
+        if apart is None and (not passed or sum(v["registered"] for v in (made.get("videos") or [])[:-1]) < 0.9 * had):
+            apart = warn("video-apart", "with the new video, fewer cameras of the others could be placed",
+                         line="With it, fewer cameras of the others were placed.")
+        if apart is None:
+            self.join.commit(self.ws, self.work)
+            self.work = self.ws
+            self._emit("=== the new video joins the others")
+            return True
+        work, self.work = self.work, self.ws
+        self.join.drop(self.ws, work, apart=True)
+        st.update(status="warning", progress=1.0, diagnostics=[apart.as_dict()])
+        self._emit(f"=== the new video does not join the others: {apart.message}. The scan is as it was")
+        return False
 
     def _pause(self, stage: str, codes: list[str], rest: list[str]) -> None:
         for r in rest:
@@ -385,7 +425,7 @@ class Job:
         with self.lock:
             return {"status": self.status, "current": self.current, "stages": self.info,
                     "failure": self.failure, "paused": self.paused,
-                    "checking": self.checking, "capture": self.capture, "log": self.lines[since:], "next": len(self.lines)}
+                    "checking": self.checking, "joining": self.joining, "capture": self.capture, "log": self.lines[since:], "next": len(self.lines)}
 
 
 def _clock() -> float:
@@ -436,6 +476,7 @@ class App:
         self.cache_lock = threading.Lock()
         self.video_lock = threading.RLock()  # while videos change hands: duplicate, replace, remove, delete, a run starts
         self.uploads = Uploads(self)
+        self.videos = Videos(self)
 
     # ---- workspaces -------------------------------------------------------------------
     def job(self, ws: Workspace) -> Job | None:
@@ -493,7 +534,7 @@ class App:
         frames = m.get("frames", {}).get("keyframes")
         pv = ws.root / ".ui" / "preview.jpg"
         hist = ws.history()
-        own = self.own_video(ws)
+        own = self.own_videos(ws)
         return {
             "preview": pv.stat().st_mtime if pv.exists() else (0 if ws.frames.is_dir() and any(ws.frames.glob("*.jpg")) else None),
             "frames": frames,
@@ -506,7 +547,8 @@ class App:
             "stale": self.stale(ws),
             "new_video": self.new_video(ws),
             "tried": self.tried(ws, hist),
-            "video_size": own.stat().st_size if own else None,  # an uploaded one, stored in the scan
+            "video_size": sum(p.stat().st_size for p in own) or None,  # uploaded, stored in the scan
+            "videos": self.videos.listed(ws),
             **self._upload_state(ws),
         }
 
@@ -570,6 +612,7 @@ class App:
             "name": ws.root.name,
             "root": str(ws.root),
             "meta": self.meta(ws),
+            "videos": self.videos.listed(ws),
             "done": self.stage_status(ws),
             "manifest": ws.load_manifest(),
             "frames": frames,
@@ -686,6 +729,11 @@ class App:
         p = self._video_in(self.meta(ws).get("video"), ws)
         return p if p and p.parent == ws.root / ".ui" and p.is_file() and not p.is_symlink() else None
 
+    def own_videos(self, ws: Workspace) -> list[Path]:
+        """Every uploaded video that keyframes of the scan are from."""
+        own = self.own_video(ws)
+        return ([own] if own else []) + [p for e in self.videos.joined(ws) if (p := self.videos.file(ws, e))]
+
     def _may_take_video(self, ws: Workspace, replace: bool) -> str | None:
         """A scan's video is replaced only when asked (replace: the page asked you), never while a run may
         be reading it. The one it has now."""
@@ -701,43 +749,55 @@ class App:
             raise RuntimeError("a run is using this scan: wait until it ends, or stop it first")
 
     def video_info(self, ws: Workspace) -> dict | None:
-        """The uploaded video: its size, what removing it frees, and the scans that have the same one."""
-        p = self.own_video(ws)
-        if not p:
+        """The uploaded video, or all of them: the size, what removing it frees, and the scans that have the same one."""
+        files = self.own_videos(ws)
+        if not files:
             return None
-        st = p.stat()
-        others = {other.root.name for other, _ in self._users_of_video(ws, [p])}  # they get a link before it goes
-        for other in self._scans():
-            if other.root != ws.root and (q := self.own_video(other)) and q.samefile(p):
-                others.add(other.root.name)
-        alone = self._alone([p])
-        frees = 0 if others or st.st_nlink > 1 else st.st_blocks * 512 if alone is None else alone[0]
-        return {"name": p.name, "bytes": st.st_size, "frees": frees, "frees_exact": alone is not None or not frees,
-                "also_in": sorted(others)}
+        others, shared, stats = set(), [], [p.stat() for p in files]
+        for p, st in zip(files, stats):
+            them = {other.root.name for other, _ in self._users_of_video(ws, [p])}  # they get a link before it goes
+            for other in self._scans():
+                if other.root != ws.root and any(q.samefile(p) for q in self.own_videos(other)):
+                    them.add(other.root.name)
+            others |= them
+            shared.append(bool(them) or st.st_nlink > 1)
+        alone = self._alone(files)
+        frees = sum(0 if s else st.st_blocks * 512 if alone is None else alone[i] for i, (s, st) in enumerate(zip(shared, stats)))
+        return {"name": files[0].name, "names": [p.name for p in files], "bytes": sum(st.st_size for st in stats), "frees": frees,
+                "frees_exact": alone is not None or not frees, "also_in": sorted(others)}
 
     def remove_video(self, ws: Workspace, name: str) -> dict:
-        """Remove only the scan's uploaded video (``name``: the one you were shown). What was made from it stays."""
+        """Remove only the scan's uploaded video (``name``: the one you were shown), or all of them. What was made from
+        it stays, the keyframes of an added one too."""
         with self.video_lock:
-            p = self.own_video(ws)
-            if not p:
+            files = self.own_videos(ws)
+            if not files:
                 raise ValueError("this scan has no uploaded video to remove: one chosen by its path stays where it is")
-            if p.name != name:
-                raise RuntimeError(f"the scan has another video now ({p.name})")
+            if files[0].name != name:
+                raise RuntimeError(f"the scan has another video now ({files[0].name})")
             self._not_running(ws)
             if self.uploads.get(ws):
                 raise RuntimeError("a video is being uploaded into this scan: finish that upload or discard it first")
             if not self.stage_status(ws)["frames"] or self.new_video(ws):
                 raise RuntimeError("no keyframes were made from this video yet: run the first step before removing it")
-            info = self.video_info(ws)
-            self._keep_video_for_others(ws, [p])
-            stored = json.loads((ws.root / ".ui" / "meta.json").read_text())["video"]
-            self.set_meta(ws, video=None, video_removed=p.name)
+            info, first = self.video_info(ws), self.own_video(ws)
+            self._keep_video_for_others(ws, files)
+            before = json.loads((ws.root / ".ui" / "meta.json").read_text())
+            changes = {"video": None, "video_removed": first.name} if first else {}
+            if before.get("added"):
+                changes["added"] = [{**e, "file": None} if e["state"] == "in" else e for e in before["added"]]
+            self.set_meta(ws, **changes)
             try:
-                p.unlink()
+                for p in files:
+                    p.unlink()
             except OSError:
-                self.set_meta(ws, video=stored, video_removed=None)
+                there = {str(p.relative_to(ws.root)) for p in files if p.exists()}
+                back = {"added": [e if e["file"] in there or e["state"] != "in" else {**e, "file": None} for e in before["added"]]} if before.get("added") else {}
+                if first and first.exists():
+                    back |= {"video": before["video"], "video_removed": None}
+                self.set_meta(ws, **back)
                 raise
-        log.info("scan %s: removed its video %s (%.1f MB)", ws.root.name, name, info["bytes"] / 1e6)
+        log.info("scan %s: removed its video %s (%.1f MB)", ws.root.name, ", ".join(info["names"]), info["bytes"] / 1e6)
         return info
 
     def duplicate(self, ws: Workspace, name: str, reconstruction: bool = False) -> Workspace:
@@ -770,7 +830,9 @@ class App:
                 video = self.meta(ws).get("video")
                 # a video inside a scan (this one, or the one this was duplicated from) can go with it
                 inside = next((p for s in [ws, *self._scans()] if (p := self._video_in(video, s)) and p.is_file()), None)
-                self.set_meta(dst, video=self._give_video(dst, inside) if inside else video, duplicated_from=ws.root.name)
+                added = [{**e, "file": self._give_video(dst, p) if (p := self.videos.file(ws, e)) else None} for e in self.videos.joined(ws)]
+                self.set_meta(dst, video=self._give_video(dst, inside) if inside else video, duplicated_from=ws.root.name,
+                              **({"added": added} if added else {}))
         except BaseException:
             shutil.rmtree(dst.root, ignore_errors=True)  # no half-copied workspace in the list
             raise
@@ -908,23 +970,25 @@ class App:
                 return {"used": "run"}
         return {"used": None}
 
-    def run_uploaded(self, ws: Workspace, then: dict | None) -> None:
+    def run_uploaded(self, ws: Workspace, then: dict | None, join: bool = False) -> None:
         """The run a page asked for when it sent the video: started here, so nothing has to be awake for it."""
         if then:
             try:
-                self.run(ws, then["stages"], then["options"], check=then["check"])
+                self.run(ws, then["stages"], then["options"], check=then["check"], join=join)
             except Exception as e:  # the video is there all the same: the page offers Start
                 log.warning("scan %s: its run could not start after the upload: %s", ws.root.name, e)
 
     def run(self, ws: Workspace, stages: list[str], options: dict, pause_on: list[str] | None = None,
-            check: dict | None = None) -> Job:
+            check: dict | None = None, join: bool = False) -> Job:
         name = ws.root.name
         bad = [s for s in stages if s not in STAGES]
         if bad or not stages:
             raise ValueError(f"unknown stages {bad}")
         stages = [s for s in STAGES if s in stages]  # canonical order
         video = self.meta(ws).get("video")
-        if "frames" in stages and not (video and Path(video).exists()):
+        if join and (stages[:3] != list(STEPS) or not self.videos.waiting(ws)):
+            raise ValueError("there is no video to add to this scan" if stages[:3] == list(STEPS) else "adding a video starts with its keyframes, masks and cameras")
+        if "frames" in stages and not join and not (video and Path(video).exists()):
             raise ValueError("this scan's video was removed: film again or upload one to make keyframes from it"
                              if self.meta(ws).get("video_removed") and not video else "this scan has no video yet")
         self._run_asked(options, check)
@@ -935,10 +999,12 @@ class App:
                 raise RuntimeError("a run is already in progress for this scan")
             if "frames" in stages and self.meta(ws).get("video") != video:
                 raise RuntimeError("the scan's video changed just now: try again")
+            if join:
+                self.videos.may_add(ws)
             verdict = self.capture(ws)
             if verdict and verdict["verdict"] != "good" and not verdict.get("choice") and not {"frames", "mask", "sfm"} & set(stages):
                 save_capture(ws, {**verdict, "choice": "build"})  # you saw it and go on
-            self.jobs[name] = Job(ws, stages, options, video, pause_on, check)
+            self.jobs[name] = Job(ws, stages, options, self.videos.to_read(ws, video), pause_on, check, self.videos if join else None)
             return self.jobs[name]
 
     def check(self, ws: Workspace, stages: list[str], options: dict) -> dict:
@@ -950,7 +1016,7 @@ class App:
         out = {}
         for stage in [s for s in STAGES if s in stages]:
             try:
-                out[stage] = [d.as_dict() for d in checks.preflight(stage, ws, o, video)]
+                out[stage] = [d.as_dict() for d in checks.preflight(stage, ws, o, self.videos.to_read(ws, video) if video else video)]
             except Exception as e:  # a check itself failing must not hide the others
                 out[stage] = [{"level": "error", "code": "check-crashed", "message": str(e), "hint": ""}]
         return {"checks": out, "stale": ws.stale_stages()}
@@ -1810,6 +1876,8 @@ def make_handler(app: App, allow_hosts=()):
                 return self._json(app.uploads.discard(app.ws(parts[2]), self._body().get("id", "")))
             if len(parts) == 5 and parts[:2] == ["api", "workspaces"] and parts[3:] == ["video", "remove"]:
                 return self._json(app.remove_video(app.ws(parts[2]), self._body().get("video", "")))
+            if len(parts) == 5 and parts[:2] == ["api", "workspaces"] and parts[3:] == ["video", "take-out"]:
+                return self._json(app.videos.take_out(app.ws(parts[2]), self._body().get("number")))
             if len(parts) == 4 and parts[:2] == ["api", "workspaces"]:
                 ws = app.ws(parts[2])
                 if parts[3] == "upload":
@@ -1822,7 +1890,7 @@ def make_handler(app: App, allow_hosts=()):
                     return self._json(app.set_orientation(ws, self._body().get("transform")))
                 if parts[3] == "run":
                     body = self._body()
-                    job = app.run(ws, body.get("stages", []), body.get("options", {}), body.get("pause_on"), body.get("check"))
+                    job = app.run(ws, body.get("stages", []), body.get("options", {}), body.get("pause_on"), body.get("check"), body.get("join") is True)
                     return self._json(job.snapshot(0))
                 if parts[3] == "answers":
                     body = self._body()
@@ -1865,6 +1933,7 @@ def serve(root: Path, host: str = "127.0.0.1", port: int = 8765, allow_hosts=())
     own = [host] if host and ":" not in host else []  # an IPv6 --host is an address: always allowed
     httpd = ThreadingHTTPServer((host, port), make_handler(app, [*own, *allow_hosts]))
     httpd.daemon_threads = True
+    app.videos.recover_all()
     app.uploads.keep_swept()
     print(f"motiongrammetry UI on http://{host}:{port}  (workspaces in {app.root})", flush=True)
     try:
