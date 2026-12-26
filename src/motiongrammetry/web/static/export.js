@@ -38,6 +38,8 @@ export const EX_CONTENTS = [
     formats: { glb: 'GLB', ply: 'PLY', obj: 'OBJ' }, stage: 'clean', needs: 'run clean first' },
   { id: 'print', label: '3D print', about: 'one closed solid, Z-up, in mm · slicers',
     formats: { stl: 'STL', '3mf': '3MF' }, stage: 'clean', needs: 'run clean first' },
+  { id: 'shapes', label: 'Model made of shapes', about: 'the clean, closed model, Z-up, in mm · slicers, CAD', formats: { stl: 'STL' }, stage: 'clean',
+    needs: 'build it first: Preview → Find shapes → Model' },
   { id: 'raw', label: 'Raw mesh', about: 'before cleanup, background and all', formats: { ply: 'PLY', obj: 'OBJ', glb: 'GLB' },
     stage: 'mvs', needs: 'run mvs or vggt first', pipelineOnly: true },
   { id: 'cloud', label: 'Dense point cloud', about: 'the dense points, background and all', formats: { ply: 'PLY' },

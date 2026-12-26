@@ -277,6 +277,7 @@ body .cpv-map, body .cpv-strip { touch-action: none; }
 .sh-item { min-height: 48px; padding: 8px 4px; }
 .sh-show { min-height: 48px; font-size: 15px; }
 .sh-tol select { min-height: 48px; font-size: 16px; } #shFind { flex: 1; }
+.sh-part select { min-height: 48px; font-size: 16px; margin-top: 0; } .sh-tidied, .sh-tidied summary, .sh-scale { font-size: 15px; } .sh-tidied summary { min-height: 44px; } #shBuild { flex: 1; }
 .sh-nav .btn { min-width: 48px; } .sh-photo { padding-left: 4px; }
 .sz-form { font-size: 15px; gap: 10px; }
 .sz-form input, .sz-form select { min-height: 48px; font-size: 16px; }

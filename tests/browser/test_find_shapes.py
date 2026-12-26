@@ -173,3 +173,96 @@ def test_a_scan_without_a_mesh_has_no_button_and_lengths_read_as_in_the_command(
     said = page.evaluate("async (c) => { const { lengthText } = await import('/shapes.js'); return c.map((a) => lengthText(...a)); }", cases)
     assert said == [shapes.length_text(*c) for c in cases]
     assert Path(app.root / "blank").exists()
+
+
+# ---- the model made of them ---------------------------------------------------------------------------
+def shown(page, what, selected=""):
+    expect(page.locator("#shapesHome")).to_have_attribute("data-painted", f"{what}/{selected}", timeout=60_000)
+
+
+def model_of(app):
+    return json.loads(app.get(f"/api/workspaces/{SCAN}/shapes"))["model"]
+
+
+def test_a_model_is_proposed_built_looked_at_and_taken_out(page, app, found):
+    preview(page)
+    open_panel(page)
+    painted(page)
+    page.locator("[data-tab=model]").click()
+    expect(page.locator("#shapesPanel")).to_contain_text("anything uncertain is left out")
+    expect(page.locator("[data-part=p1]")).to_have_value("add")
+    unsure = page.locator(".sh-part.out")
+    expect(unsure.first).to_contain_text("Proposed as left out:")
+    expect(unsure.first.locator("select")).to_have_value("out")
+    mesh = (found.mesh / "mesh_clean.ply").read_bytes()
+    page.locator("#shBuild").click()
+    shown(page, "solid")
+    expect(page.locator("#shBuild")).to_have_text("Build again")
+    expect(page.locator("#shFar")).to_contain_text("The scan is typically")
+    assert (found.mesh / "mesh_clean.ply").read_bytes() == mesh
+    click_on_view(page, fx=0.5, fy=0.5)
+    shown(page, "solid", "pp1")
+    page.locator("[data-show=far]").click()
+    shown(page, "deviation")
+    click_on_view(page, fx=0.5, fy=0.5)
+    expect(page.locator("#shMsg")).to_have_text(re.compile(r"Here the scan is [\d.]+ u (in|out)side the model"))
+    page.locator("[data-sel=a0]").click()
+    expect(page.locator("#shPhoto polygon")).to_have_count(1)
+    with page.expect_download() as d:
+        page.locator("[data-do=stl]").click()
+    assert d.value.suggested_filename.endswith(".stl") and Path(d.value.path()).stat().st_size > 10_000
+    expect(page.locator("#shMsg")).to_contain_text("Saved")
+    page.locator("[data-tab=shapes]").click()  # what is left over can still be chosen
+    painted(page)
+    page.locator("[data-sel=l0]").click()
+    painted(page, "l0")
+
+
+def test_the_choices_are_the_users_and_are_kept_with_the_model(page, app, found):
+    preview(page)
+    open_panel(page)
+    page.locator("[data-tab=model]").click()
+    page.locator("#shBuild").click()
+    shown(page, "solid")
+    was = model_of(app)
+    part = page.locator(".sh-part.out select").first
+    name = part.get_attribute("data-part")
+    part.select_option("add")
+    expect(page.locator("#shChanged")).to_be_visible()  # the one on show is the one before
+    page.locator("#shBuild").click()
+    for _ in range(300):
+        now = model_of(app)
+        if now["folder"] != was["folder"]:
+            break
+        page.wait_for_timeout(200)
+    expect(page.locator("#shShow")).to_be_visible()
+    expect(page.locator("#shChanged")).to_have_count(0)
+    assert now["folder"] != was["folder"] and next(p for p in now["parts"] if p["id"] == name)["use"]
+    page.reload()
+    page.locator("#tabPreview").click()
+    open_panel(page)
+    page.locator("[data-tab=model]").click()
+    expect(page.locator(f"[data-part={name}]")).to_have_value("add")
+    expect(page.locator("#shChanged")).to_have_count(0)
+    page.locator("#shTidy").uncheck()
+    expect(page.locator("#shChanged")).to_be_visible()
+    expect(page.locator("#shTidied")).to_have_count(0)
+    for s in page.locator("#shParts select").all():
+        s.select_option("out")
+    expect(page.locator("#shBuild")).to_be_disabled()
+
+
+def test_a_model_of_an_earlier_mesh_says_so_and_is_not_drawn(page, found):
+    from motiongrammetry import shapemodel
+
+    shapemodel.make(found)
+    now = time.time_ns()
+    os.utime(found.mesh / "mesh_clean.ply", ns=(now, now))
+    preview(page)
+    open_panel(page)
+    page.locator("[data-tab=model]").click()
+    expect(page.locator("#shBody")).to_contain_text("Out of date")
+    expect(page.locator("[data-show=parts]")).to_be_disabled()
+    expect(page.locator("[data-do=stl]")).to_have_count(0)
+    expect(page.locator("#shBuild")).to_be_disabled()
+    expect(page.locator("#shapesHome")).not_to_have_attribute("data-painted", re.compile("."))

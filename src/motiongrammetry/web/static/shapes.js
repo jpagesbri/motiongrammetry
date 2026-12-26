@@ -1,5 +1,6 @@
 // Find shapes: the Preview's panel with the flat faces, cylinders and spheres found on the scan (shapes.py),
-// their measurements, how much of the scan they cover and what is left over, and their colours on the model.
+// their measurements, how much of the scan they cover and what is left over, and their colours on the model; and, in its Model
+// tab, the clean model built from them (shapemodel.py): its parts, added or subtracted, and how far the scan is from it.
 //
 //   const shapes = shapesPanel({ THREE, home, api, root, render, scan, pick, look, openPhoto, setSize, onToggle });
 //   shapes.open() / shapes.close() / shapes.on      the panel in `home`, and the colours in the 3D view
@@ -7,9 +8,10 @@
 //   shapes.refresh()    the scan changed (its mesh, its real size): read them again
 //   shapes.esc()        one step back: the selection, then the panel
 //   shapes.object       what it draws (hidden while a thumbnail is taken)
+//   shapes.alone        the clean model is on show: the scan's layers are not drawn with it
 //
 // The colours are drawn over the scan (the same triangles, a little nearer), so the layers stay as they were set.
-// Lengths come in the reconstruction's units with mm_per_unit beside them, so a new real size only changes the text.
+// The clean model is drawn instead of the scan. Lengths come in the reconstruction's units with mm_per_unit beside them, so a new real size only changes the text.
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -36,17 +38,18 @@ export function lengthText(x, size, mm, err = 0) {
 
 export function shapesPanel(P) {
   const { THREE } = P;
-  const S = { on: false, scan: null, data: null, sel: null, photo: 0, whole: false, timer: 0, msg: '', colours: true, mesh: null, drawn: null, tolerance: null, turn: 0 };
+  const S = { on: false, tab: 'shapes', tidy: true, ops: {}, show: 'parts', scan: null, data: null, sel: null, photo: 0, whole: false, timer: 0, msg: '', colours: true, mesh: null, drawn: null, tolerance: null, turn: 0 };
   const object = new THREE.Group(); object.visible = false; P.root.add(object);
   const home = P.home;
   home.innerHTML = `<div class="orient shapes" id="shapesPanel">
-    <h2>Shapes</h2><div id="shBody"></div>
+    <h2>Shapes</h2><div class="modes wide" id="shTabs" role="tablist" aria-label="Shapes or the model made of them" hidden><button type="button" role="tab" data-tab="shapes">Shapes</button><button type="button" role="tab" data-tab="model">Model</button></div>
+    <div id="shBody"></div>
     <div class="btns or-save" id="shFoot"><label class="sh-tol">Tolerance <select id="shTol" title="how far from a shape the scan's surface may be, as a share of the object's size: less for a very smooth scan, more for a rough one">${TOLERANCES.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>
-      <button type="button" class="btn primary" id="shFind">Find shapes</button><button type="button" class="btn" id="shClose">Close</button></div>
+      <button type="button" class="btn primary" id="shBuild" hidden>Build the model</button><button type="button" class="btn primary" id="shFind">Find shapes</button><button type="button" class="btn" id="shClose">Close</button></div>
     <div class="sh-msg" id="shMsg" role="status"></div></div>`;
   $('shTol').value = '0.4';
 
-  const res = () => S.data?.result, running = () => S.data?.job?.status === 'running';
+  const res = () => S.data?.result, model = () => S.data?.model, plan = () => res()?.plans?.[S.tidy ? 'tidy' : 'measured'], running = () => S.data?.job?.status === 'running';
   const len = (x, err) => lengthText(x, res().size, S.data.mm_per_unit, err);
   const url = (rest = '') => `/api/workspaces/${S.scan}/shapes${rest}`;
 
@@ -59,8 +62,14 @@ export function shapesPanel(P) {
     take(d);
   }
   function take(d) {
-    const before = res()?.labels;
+    const before = res()?.labels, had = model()?.folder, first = !S.data;
     S.data = d;
+    if (first || before !== res()?.labels || had !== model()?.folder) {  // the choices the model was built with, else those proposed
+      const m = d.model_outdated ? null : model();
+      S.tidy = m ? m.tidy : first ? true : S.tidy;
+      S.ops = opsOf(m);
+      if (!first && m && had !== m.folder) { S.tab = 'model'; S.show = 'parts'; S.sel = null; }
+    }
     if (res()?.labels !== before) {
       S.sel = null;
       const t = TOLERANCES.find(([v]) => v === res()?.tolerance); if (t) $('shTol').value = String(t[0]);
@@ -89,14 +98,18 @@ export function shapesPanel(P) {
   // ------------------------------------------------------------ the panel
   function draw() {
     const d = S.data, r = res(), job = d?.job, body = $('shBody');
+    const tabs = !!(r?.suits && r.plans) && !running(), onModel = tabs && S.tab === 'model';
+    $('shTabs').hidden = !tabs;
+    $('shTabs').querySelectorAll('button').forEach((b) => { b.setAttribute('aria-selected', (b.dataset.tab === 'model') === onModel); });
     $('shFoot').hidden = !d || running();
+    $('shTol').closest('label').hidden = $('shFind').hidden = onModel; $('shBuild').hidden = !onModel;
     $('shFind').textContent = r ? 'Find again' : 'Find shapes';
     $('shFind').disabled = !d?.available;
     $('shMsg').textContent = S.msg || (job?.status === 'failed' ? `It stopped: ${job.error}` : '');
     if (!d) { body.innerHTML = '<div class="pghint">reading…</div>'; return; }
     if (running()) {
-      body.innerHTML = `<div class="pghint">Looking for shapes. You can close this panel: it goes on.</div>
-        <div class="sh-bar" role="progressbar" aria-label="looking for shapes" aria-valuemin="0" aria-valuemax="100"><i></i></div><div class="muted" id="shStep"></div>
+      body.innerHTML = `<div class="pghint">${job.what === 'build' ? 'Building the model' : 'Looking for shapes'}. You can close this panel: it goes on.</div>
+        <div class="sh-bar" role="progressbar" aria-label="${job.what === 'build' ? 'building the model' : 'looking for shapes'}" aria-valuemin="0" aria-valuemax="100"><i></i></div><div class="muted" id="shStep"></div>
         <div class="btns"><button type="button" class="btn" data-do="stop">Stop</button></div>`;
       bar(); return;
     }
@@ -112,6 +125,7 @@ export function shapesPanel(P) {
         that mean nothing, so none are shown. They suit man-made objects, not plants, faces or figures. If it is one, but rough, try a looser tolerance.</div>`;
       return;
     }
+    if (onModel) { drawModel(old); photo(); return; }
     const c = r.coverage, mm = d.mm_per_unit;
     body.innerHTML = `${old}${mm
       ? '<div class="pghint" id="shUnits">In mm, at the real size you set. Measured on the scan, not with a caliper: the ± is what the scan\'s roughness leaves open, and the size you set adds its own error.</div>'
@@ -130,6 +144,75 @@ export function shapesPanel(P) {
       ${r.bits > 0 ? `<div class="muted" id="shBits">${r.leftovers.length ? 'And ' : ''}${pct(r.bits)} in bits too small to list (dull orange on the model).</div>` : ''}`;
     photo();
   }
+  // ------------------------------------------------------------ the model made of them
+  const opOf = (p) => (p.use ? p.op : 'out'), chosen = (p) => S.ops[p.id] ?? opOf(p);
+  const opsOf = (m) => (m ? Object.fromEntries(m.parts.map((p) => [p.id, opOf(p)])) : {});
+  const by = (n) => ('angle' in n ? deg(n.angle) : 'off' in n ? len(n.off, n.off / 5) : '');
+  const note = (n) => ({ joined: 'joined into one', flat: 'taken as flat', coaxial: `put on the axis of ${n.to} (was ${by(n)} off)`, parallel: `made parallel to ${n.to} (was ${by(n)} off)`,
+    square: `made square to ${n.to || 'the others'} (was ${by(n)} off)`, same: `given the radius of ${n.to} (was ${by(n)} off)`, level: `put level with ${n.to} (was ${by(n)} off)` })[n.what];
+  const WHAT = { parallel: 'parallel to', square: 'square to', coaxial: 'the axis of' };
+  const why = (w) => ({ unsteady: () => `${w.on.join(', ')} ${w.on.length > 1 ? 'have' : 'has'} no clear edges, so it may be only a bend`, arc: () => `only ${Math.round(w.value)}° of its turn is there`,
+    open: () => 'the scan leaves its diameter quite open', out: () => `${Math.round(100 * w.value)}% of it would be outside the scan`, full: () => `${Math.round(100 * w.value)}% of it is solid in the scan`,
+    within: () => 'it is inside the other parts already', nothing: () => 'it takes nothing away from the other parts' })[w.what]();
+  const was = (x) => { const w = x.was.filter((y) => y.diameter); return x.diameter && w.length ? `measured ⌀ ${w.map((y) => len(y.diameter, y.plus_minus)).join(' and ')}, now ${len(x.diameter, x.plus_minus)}` : ''; };
+  const same = (m) => !!m && m.tidy === S.tidy && plan().parts.every((p) => chosen(p) === opsOf(m)[p.id]);
+  function drawModel(old) {
+    const d = S.data, p = plan(), m = model(), at = Object.fromEntries(p.surfaces.map((x) => [x.id, x]));
+    const parts = p.parts.map((x) => {
+      const s = at[x.on[0]], op = chosen(x), e = s.plus_minus;
+      const name = x.type === 'block' ? `Block ${x.sizes.map((y) => len(y, s.error)).join(' × ')}` : `${KIND[x.type]} ⌀ ${len(2 * x.radius, e)}${e ? ` ± ${len(e, e)}` : ''}`;
+      const label = name.replace(/ (?=u\b|mm\b|m\b)/g, '\u00a0');
+      const ends = (x.ends || x.faces || []), scan = ends.filter((f) => f.how === 'scan').length, faces = ends.filter((f) => f.by).map((f) => f.by);
+      const more = [x.type === 'block' ? `between flat faces ${x.on.join(', ')}` : `from shape ${x.on[0]}${x.type === 'cylinder' ? `, length ${len(x.length, s.error)}` : ''}`,
+        x.type === 'cylinder' && faces.length ? `up to flat face${faces.length > 1 ? 's' : ''} ${faces.join(' and ')}` : '', scan ? `${scan > 1 ? 'both ends' : 'one end'} only where the scan stops: no face was found there` : ''].filter(Boolean).join('; ');
+      const doubt = x.why.length ? `<small class="sh-why">${x.use ? '' : 'Proposed as left out: '}${x.why.map(why).join('; ')}</small>` : '';
+      return `<li class="sh-part${op === 'out' ? ' out' : ''}"><button type="button" class="sh-item" data-sel="p${x.id}" aria-pressed="${S.sel === `p${x.id}`}"><i style="background:${colour(partHue(x))}"></i><span><b>${label}</b><small>${more}</small>${doubt}</span></button>
+        <select data-part="${x.id}" aria-label="${esc(name)}: add, subtract or leave out">${[['add', 'Add'], ['subtract', 'Subtract'], ['out', 'Leave out']].map(([v, l]) => `<option value="${v}" ${op === v ? 'selected' : ''}>${l}</option>`).join('')}</select></li>`;
+    }).join('');
+    const inUse = new Set(p.parts.filter((x) => chosen(x) !== 'out').flatMap((x) => [...x.on, ...(x.ends || x.faces || []).map((f) => f.by)]));
+    const rest = p.surfaces.filter((x) => !inUse.has(x.id)), changed = p.surfaces.filter((x) => x.notes.length);
+    const lines = [...changed.map((x) => `<li><b>${x.id}</b>: ${x.notes.map(note).join(', ')}${was(x) ? `; ${was(x)}` : ''}</li>`),
+      ...p.kept.map((k) => `<li><b>${k.shape}</b>: left as measured, ${by(k)} off ${WHAT[k.what]} ${k.to}: more than the scan's roughness</li>`)];
+    $('shBuild').textContent = m ? 'Build again' : 'Build the model';
+    $('shBuild').disabled = !!d.outdated || !p.parts.some((x) => chosen(x) === 'add');
+    $('shBody').innerHTML = `${old || (m && d.model_outdated ? `<div class="sh-note warn" id="shModelOld"><b>The model is out of date:</b> ${esc(d.model_outdated)}. Build it again; until then it is not drawn.</div>` : '')}
+      <div class="pghint">A clean, closed model made of whole shapes, kept beside your scan, whose mesh is not changed. This is what the app proposes: anything uncertain is left out. Change what you know better.</div>
+      ${d.mm_per_unit ? '' : `<div class="sh-note" id="shUnits"><b>No real size${d.behind ? ' for this mesh' : ' set'}:</b> lengths are relative (u), here and in the STL (1 u = 1 mm).${d.behind ? '' : '<button type="button" class="btn" data-do="size">Set the real size…</button>'}</div>`}
+      ${m ? result(m) : ''}
+      <h3>Parts</h3>${p.parts.length ? `<ul class="sh-list" id="shParts">${parts}</ul>` : '<div class="sh-note warn" id="shNoParts">These shapes make no closed part: there is no whole cylinder or ball, and no flat faces that close a block.</div>'}
+      ${rest.length ? `<div class="muted" id="shRest">Not used: ${rest.map((x) => `${x.kind === 'plane' ? 'flat face' : KIND[x.kind].toLowerCase()} ${x.id}`).join(', ')}.</div>` : ''}
+      <label class="sh-show"><input type="checkbox" id="shTidy" ${S.tidy ? 'checked' : ''}> Tidy the shapes up first</label>
+      <div class="muted">${S.tidy ? 'What is nearly parallel, square, on one axis or equal is made so, only where the scan leaves it open.' : 'Off: every shape exactly as measured.'}</div>
+      ${S.tidy && lines.length ? `<details class="sh-tidied" id="shTidied"><summary>${changed.length} shape${changed.length === 1 ? '' : 's'} changed${p.kept.length ? `, ${p.kept.length} near miss${p.kept.length === 1 ? '' : 'es'} left alone` : ''}</summary><ul class="sh-rel">${lines.join('')}</ul></details>` : ''}`;
+  }
+  function result(m) {  // what was built, and how far the scan is from it
+    const v = m.deviation, l = (x) => len(x, x / 5), mm = S.data.mm_per_unit, k = (mm || 100 / m.size) ** 3, vol = m.solid.volume * k;
+    const drawn = !S.data.model_outdated;
+    return `${same(m) || !drawn ? '' : '<div class="sh-note warn" id="shChanged"><b>You changed the parts.</b> The model shown is the one before: press <b>Build again</b>.</div>'}
+      <div class="modes wide" id="shShow" role="group" aria-label="What to show"><button type="button" data-show="parts" aria-selected="${S.show === 'parts'}" ${drawn ? '' : 'disabled'}>The model</button><button type="button" data-show="far" aria-selected="${S.show === 'far'}" ${drawn ? '' : 'disabled'}>Scan against it</button></div>
+      ${S.show === 'far' && drawn ? `<div class="sh-scale" aria-hidden="true"><i></i><span>${l(v.limit * 1.5)} inside the model</span><span>on it</span><span>${l(v.limit * 1.5)} outside</span></div>` : ''}
+      <dl class="sh-legend" id="shFar">
+        <div><dt>The scan is typically</dt><dd>${l(v.typical)} from it</dd></div><div><dt>95% of the scan is within</dt><dd>${l(v.most)}</dd></div>
+        <div><dt>Further than ${l(v.limit)}</dt><dd>${pct(v.far)}</dd></div>
+        ${v.bare > 0.005 ? `<div><dt>Of the model, where the scan shows nothing</dt><dd>${pct(v.bare)}</dd></div>` : ''}
+        <div><dt>Volume, closed solid</dt><dd>${mm ? `${(vol / 1000).toPrecision(3)} cm³` : `${Math.round(vol).toLocaleString('en')} u³`}</dd></div></dl>
+      ${m.solid.bodies > 1 ? `<div class="sh-note warn" id="shPieces"><b>It is in ${m.solid.bodies} separate pieces.</b> A part that joins them may be missing.</div>` : ''}
+      ${drawn ? `<div class="btns"><button type="button" class="btn" data-do="stl">Download STL</button></div>` : ''}
+      <h3>Not in the model</h3>${m.areas.length ? `<div class="pghint">Areas of the scan further than ${l(v.limit)} from it: real parts, damage or noise.</div><ul class="sh-list" id="shAreas">${m.areas.map((x, j) =>
+        item(`a${j}`, null, `Area ${j + 1}`, pct(x.share) + ' of the surface', `${len(x.across, x.across / 10)} across, ${l(Math.abs(x.off))} ${x.off > 0 ? 'outside' : 'inside'} the model`, S.sel === `a${j}` ? '<div class="sh-photo" id="shPhoto"></div>' : '')).join('')}</ul>` : '<div class="pghint">No area worth listing.</div>'}
+      ${m.bits > 0 ? `<div class="muted">${m.areas.length ? 'And ' : ''}${pct(m.bits)} in bits too small to list.</div>` : ''}`;
+  }
+  const partHue = (x) => (parseInt(x.on[0], 10) || 1) - 1;  // as its shape in the other tab
+  async function stl(b) {
+    b.disabled = true; S.msg = '';
+    try {
+      const r = await P.api(`/api/workspaces/${S.scan}/export`, { method: 'POST', body: JSON.stringify({ items: [{ content: 'shapes', format: 'stl' }], source: model().mesh.kind === 'edited' ? 'custom' : 'pipeline' }) });
+      Object.assign(document.createElement('a'), { href: `/api/workspaces/${S.scan}/exports/${encodeURIComponent(r.file)}`, download: r.file }).click();
+      S.msg = r.issues.length ? `Saved, ${r.issues.map((i) => i.message).join('; ')}.` : `Saved at the real size: ${r.info.size_mm.map((x) => x.toFixed(1)).join(' × ')} mm.`;
+    } catch (e) { S.msg = `Not possible now: ${e.message}`; }
+    b.disabled = false; $('shMsg').textContent = S.msg;
+  }
+
   function bar() {
     const j = S.data.job, i = $('shBody').querySelector('.sh-bar i'); if (!i) return;
     i.style.width = `${100 * j.progress}%`; i.parentNode.setAttribute('aria-valuenow', Math.round(100 * j.progress));
@@ -163,10 +246,11 @@ export function shapesPanel(P) {
     return item(`l${j}`, null, `Area ${j + 1}`, pct(x.share) + ' of the surface', `${len(x.across, x.across / 10)} across${off}`, S.sel === `l${j}` ? '<div class="sh-photo" id="shPhoto"></div>' : '');
   }
 
+  const areas = () => (S.sel[0] === 'a' ? model().areas : res().leftovers);
   // The photos that see the leftover, close up with the area outlined
   function photo() {
     const el = $('shPhoto'); if (!el) return;
-    const list = res().leftovers[+S.sel.slice(1)].photos;
+    const list = areas()[+S.sel.slice(1)].photos;
     if (!list.length) { el.innerHTML = '<div class="muted">No photo shows it clearly.</div>'; return; }
     S.photo = (S.photo + list.length) % list.length;
     const f = list[S.photo], src = `/api/workspaces/${S.scan}/image/frames/${encodeURIComponent(f.name)}`;
@@ -192,35 +276,53 @@ export function shapesPanel(P) {
 
   function select(key, look = true) {
     S.sel = S.sel === key ? null : key; S.photo = 0; S.whole = false;
+    if (S.sel?.[0] === 'a' && !S.data.model_outdated) S.show = 'far';
     const keep = home.closest('.pvside')?.scrollTop;
     draw(); paint();
     if (keep != null) home.closest('.pvside').scrollTop = keep;
     const el = S.sel && home.querySelector(`[data-sel="${S.sel}"]`);
     if (!el) return;
     if (!look) el.scrollIntoView({ block: 'nearest' }); else el.focus({ preventScroll: true });
-    const x = S.sel[0] === 's' ? res().shapes[+S.sel.slice(1)] : res().leftovers[+S.sel.slice(1)];
+    if (S.sel[0] === 'p') return;  // a whole part: seen best from where you are
+    const x = S.sel[0] === 's' ? res().shapes[+S.sel.slice(1)] : areas()[+S.sel.slice(1)];
     if (look && !S.data.outdated) P.look(x.at, x.facing, res().size);
   }
 
   // ------------------------------------------------------------ the colours on the model
   function clear() {
-    if (S.mesh) { object.remove(S.mesh); S.mesh.geometry.dispose(); S.mesh.material.forEach((m) => m.dispose()); }
+    if (S.mesh) { object.remove(S.mesh); S.mesh.geometry.dispose(); [S.mesh.material].flat().forEach((m) => m.dispose()); }
     S.mesh = S.drawn = null;
   }
+  const kind = () => S.drawn?.split(' ')[0];
+  function wanted() {  // what to draw, and of which result
+    const r = res();
+    if (!S.on || !r || !r.suits || running()) return null;
+    if (S.tab === 'model' && model() && !S.data.model_outdated) return `${S.show === 'far' ? 'deviation' : 'solid'} ${model().folder}`;
+    return S.data.outdated ? null : `surface ${r.labels}`;
+  }
   async function paint() {
-    const r = res(), want = S.on && r && r.suits && !S.data.outdated && !running() ? r.labels : null;
+    const want = wanted();
     if (!want) { clear(); object.visible = false; P.render(); return; }
     if (S.drawn !== want) {
       clear(); S.drawn = want;
-      const turn = S.turn;
       let buf;
-      try { buf = await P.api(url('/surface')); }
+      try { buf = await P.api(url(`/${kind()}`)); }
       catch (e) { if (S.drawn === want && S.on) { S.drawn = null; fail(e); } return; }
-      if (S.drawn !== want || !S.on || turn !== S.turn && res()?.labels !== want) return;
-      build(buf);
+      if (S.drawn !== want || !S.on || wanted() !== want) return;
+      if (kind() === 'deviation') buildFar(buf); else build(buf);
     }
     if (!S.mesh) return;  // on its way
-    object.visible = S.colours;
+    object.visible = kind() !== 'surface' || S.colours;
+    if (kind() === 'surface') colourShapes();
+    else if (kind() === 'solid') S.mesh.material.forEach((m) => {
+      const p = model().parts[m.userData.label];
+      m.color.set(colour(partHue(p)));
+      if (S.sel && S.sel !== `p${p.id}`) m.color.lerp(new THREE.Color('#8b919c'), 0.8);
+    });
+    home.dataset.painted = kind() === 'surface' ? `${S.mesh.material.length}/${S.sel || ''}` : `${kind()}/${S.sel || ''}`;  // for the browser tests
+    P.render();
+  }
+  function colourShapes() {
     const c = new THREE.Color();
     S.mesh.material.forEach((m) => {
       const l = m.userData.label, mine = l < BITS ? `s${l >> 1}` : l >= LEFT ? `l${l - LEFT}` : 'bits';
@@ -228,28 +330,57 @@ export function shapesPanel(P) {
       if (S.sel && S.sel !== mine) c.lerp(new THREE.Color('#4a515d'), 0.88);
       m.color.copy(c);
     });
-    home.dataset.painted = `${S.mesh.material.length}/${S.sel || ''}`;  // for the browser tests
-    P.render();
   }
+  const over = { roughness: .85, metalness: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 };
   function build(buf) {  // the triangles, grouped by what they belong to: a colour, and an answer to a click, per group
     const [nv, nf] = new Uint32Array(buf, 0, 2), faces = new Uint32Array(buf, 8 + 12 * nv, 3 * nf), labels = new Uint16Array(buf, 8 + 12 * nv + 12 * nf, nf);
     const count = new Map(); for (const l of labels) count.set(l, (count.get(l) || 0) + 1);
-    const keys = [...count.keys()].sort((a, b) => a - b), at = new Map(), g = new THREE.BufferGeometry();
-    let n = 0; keys.forEach((l, i) => { g.addGroup(3 * n, 3 * count.get(l), i); at.set(l, n); n += count.get(l); });
+    const keys = [...count.keys()].sort((a, b) => a - b), at = new Map(), solid = kind() === 'solid';
+    let g = new THREE.BufferGeometry(), n = 0;
+    const groups = keys.map((l, i) => { const x = [3 * n, 3 * count.get(l), i]; at.set(l, n); n += count.get(l); return x; });
     const index = new Uint32Array(3 * nf);
     for (let f = 0; f < nf; f++) { const k = at.get(labels[f]); at.set(labels[f], k + 1); index[3 * k] = faces[3 * f]; index[3 * k + 1] = faces[3 * f + 1]; index[3 * k + 2] = faces[3 * f + 2]; }
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(buf, 8, 3 * nv), 3));
     g.setIndex(new THREE.BufferAttribute(index, 1));
+    if (solid) { const flat = g.toNonIndexed(); g.dispose(); g = flat; }  // its edges are sharp
+    groups.forEach((x) => g.addGroup(...x));
     g.computeVertexNormals();
     S.mesh = new THREE.Mesh(g, keys.map((label) => {
-      const m = new THREE.MeshStandardMaterial({ roughness: .85, metalness: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+      const m = new THREE.MeshStandardMaterial(solid ? { ...over, polygonOffset: false } : over);
       m.userData.label = label; return m;
     }));
+    object.add(S.mesh);
+  }
+  function buildFar(buf) {  // the scan coloured by its distance from the model: blue inside it, red outside, pale on it
+    const [nv, nf] = new Uint32Array(buf, 0, 2), at = new Float32Array(buf, 8, 3 * nv), faces = new Uint32Array(buf, 8 + 12 * nv, 3 * nf), far = new Float32Array(buf, 8 + 12 * nv + 12 * nf, nf);
+    const xyz = new Float32Array(9 * nf), rgb = new Float32Array(9 * nf), most = 1.5 * model().deviation.limit;
+    const on = new THREE.Color('#e8e6e1'), out = new THREE.Color('#c8372d'), inn = new THREE.Color('#2f6fd0'), c = new THREE.Color();
+    for (let f = 0; f < nf; f++) {
+      const x = Math.max(-1, Math.min(1, far[f] / most));
+      c.copy(on).lerp(x > 0 ? out : inn, Math.abs(x));
+      for (let k = 0; k < 3; k++) {
+        const v = 3 * faces[3 * f + k], i = 9 * f + 3 * k;
+        xyz[i] = at[v]; xyz[i + 1] = at[v + 1]; xyz[i + 2] = at[v + 2]; rgb[i] = c.r; rgb[i + 1] = c.g; rgb[i + 2] = c.b;
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(xyz, 3)); g.setAttribute('color', new THREE.BufferAttribute(rgb, 3));
+    g.computeVertexNormals();
+    S.mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ ...over, vertexColors: true }));
+    S.mesh.userData.far = far;
     object.add(S.mesh);
   }
   function tap(e) {
     if (!S.mesh || !object.visible) return;
     const hit = P.pick(e, [S.mesh]); if (!hit) return;
+    if (kind() === 'deviation') {
+      const x = S.mesh.userData.far[hit.faceIndex];
+      S.msg = `Here the scan is ${len(Math.abs(x), Math.abs(x) / 5)} ${x > 0 ? 'outside' : 'inside'} the model.`; $('shMsg').textContent = S.msg; return;
+    }
+    if (kind() === 'solid') {
+      const key = `p${model().parts[S.mesh.material[hit.face.materialIndex].userData.label].id}`;
+      S.msg = ''; if (key !== S.sel) select(key, false); return;
+    }
     const l = S.mesh.material[hit.face.materialIndex].userData.label;
     if (l === BITS) { S.msg = 'A bit too small to list.'; $('shMsg').textContent = S.msg; return; }
     const key = l < BITS ? `s${l >> 1}` : `l${l - LEFT}`;
@@ -259,7 +390,7 @@ export function shapesPanel(P) {
   // ------------------------------------------------------------ opening and closing
   function open() {
     if (S.on) return;
-    Object.assign(S, { on: true, scan: P.scan(), data: null, sel: null, msg: '', colours: true });
+    Object.assign(S, { on: true, scan: P.scan(), data: null, sel: null, msg: '', colours: true, tab: 'shapes', show: 'parts', tidy: true, ops: {} });
     home.hidden = false; P.onToggle(); draw();
     load().catch(fail);
   }
@@ -270,19 +401,34 @@ export function shapesPanel(P) {
     home.hidden = true; P.onToggle(); P.render();
   }
   home.addEventListener('click', (e) => {
+    const tab = e.target.closest('[data-tab]')?.dataset.tab, show = e.target.closest('[data-show]')?.dataset.show;
+    if (tab || show) {
+      if (tab) S.tab = tab; else S.show = show;
+      S.sel = null; S.msg = ''; draw(); paint(); home.querySelector(tab ? `[data-tab=${tab}]` : `[data-show=${show}]`)?.focus({ preventScroll: true }); return;
+    }
     const pickd = e.target.closest('[data-sel]'); if (pickd) return select(pickd.dataset.sel);
     const what = e.target.closest('[data-do]')?.dataset.do; if (!what) return;
     if (what === 'stop') post('/cancel');
+    else if (what === 'stl') stl(e.target.closest('button'));
     else if (what === 'size') { close(); P.setSize(); }
     else if (what === 'prev' || what === 'next') { S.photo += what === 'next' ? 1 : -1; photo(); home.querySelector(`[data-do=${what}]`)?.focus({ preventScroll: true }); }
     else if (what === 'whole') { S.whole = !S.whole; photo(); }
-    else if (what === 'open') P.openPhoto(res().leftovers[+S.sel.slice(1)].photos[S.photo].name);
+    else if (what === 'open') P.openPhoto(areas()[+S.sel.slice(1)].photos[S.photo].name);
   });
-  home.addEventListener('change', (e) => { if (e.target.id === 'shColours') { S.colours = e.target.checked; paint(); } });
+  home.addEventListener('change', (e) => {
+    if (e.target.id === 'shColours') { S.colours = e.target.checked; paint(); }
+    const part = e.target.dataset.part;
+    if (!part && e.target.id !== 'shTidy') return;
+    if (part) S.ops[part] = e.target.value; else { S.tidy = e.target.checked; S.ops = opsOf(!S.data.model_outdated && model()?.tidy === S.tidy && model()); S.sel = null; }  // other parts
+    const side = home.closest('.pvside'), keep = side?.scrollTop;
+    S.msg = ''; draw(); paint(); if (side) side.scrollTop = keep;
+    home.querySelector(part ? `[data-part="${part}"]` : '#shTidy')?.focus({ preventScroll: true });
+  });
+  $('shBuild').addEventListener('click', () => post('/build', { tidy: S.tidy, parts: Object.fromEntries(plan().parts.map((p) => [p.id, chosen(p)])) }));
   $('shFind').addEventListener('click', () => post('', { tolerance: Number($('shTol').value) }));
   $('shClose').addEventListener('click', close);
 
-  return { open, close, tap, object, get on() { return S.on; },
+  return { open, close, tap, object, get on() { return S.on; }, get alone() { return S.on && object.visible && kind() === 'solid' && !!S.mesh; },
     refresh: () => { if (S.on) load().catch(fail); },
     esc: () => { if (S.sel) select(S.sel); else close(); } };
 }
