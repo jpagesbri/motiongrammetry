@@ -827,7 +827,11 @@ def test_the_app_can_be_put_on_a_phones_home_screen(server):
     base, _ = server
     for page in ("/", "/edit", "/help", "/about"):
         with urllib.request.urlopen(base + page) as r:
-            assert b'<link rel="manifest" href="/app.webmanifest">' in r.read(), page
+            html = r.read()
+            assert b'<link rel="manifest" href="/app.webmanifest">' in html, page
+            assert b'<link rel="icon" type="image/png" href="/app-icon-48.png">' in html, page
+    with urllib.request.urlopen(base + "/app-icon-48.png") as r:
+        assert Image.open(io.BytesIO(r.read())).size == (48, 48)
     with urllib.request.urlopen(base + "/app.webmanifest") as r:
         assert r.headers["Content-Type"] == "application/manifest+json"
         m = json.loads(r.read())

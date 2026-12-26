@@ -59,7 +59,7 @@ Preview data is served in the raw SfM frame together with one 4x4 "scene" transf
                                             scrollbar.js, modes.js, export.js, projection.js, navigation.js, pagehelp.js,
                                             icons.js, upload.js, topbar.css, scrollbar.css, modes.css, export.css, pagehelp.css,
                                             notes.js, notes.css, camerapath.js, viewsettings.js, viewsettings.css)
-  GET  /app.webmanifest, /app-*.png         the app's name, colours and icons, for a phone's home screen
+  GET  /app.webmanifest, /app-*.png         the app's name, colours and icons, for a phone's home screen and the browser's tab
   GET  /vendor/<path>                       bundled three.js and three-mesh-bvh (static/vendor)
   GET  /about                               third-party software and licenses (credits.py)
   GET  /api/about[/license?kind=&id=|/notices.txt]   their list, one license text, all notices

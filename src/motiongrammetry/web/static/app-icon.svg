@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" stroke-width="8" stroke-linejoin="round">
+  <!-- The app's icon: a cube whose two front sides are an M. The app-icon-*.png are made from it (docs/web-ui.md). -->
+  <clipPath id="r"><path d="M256 0H512V512H256Z"/></clipPath>
+  <rect width="512" height="512" rx="112" fill="#161a21"/>
+  <path fill="#5aa9ff" stroke="#5aa9ff" d="M256.0 94.0L403.2 179.0L256.0 264.0L108.8 179.0Z"/>
+  <path fill="#eef2fa" stroke="#eef2fa" d="M108.8 195.0L256.0 280.0L256.0 354.8L161.8 300.4L161.8 395.6L108.8 365.0Z"/>
+  <path clip-path="url(#r)" fill="#a9b6cc" stroke="#a9b6cc" d="M403.2 195.0L256.0 280.0L256.0 354.8L350.2 300.4L350.2 395.6L403.2 365.0Z"/>
+</svg>

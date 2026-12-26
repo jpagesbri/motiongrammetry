@@ -27,6 +27,8 @@ the image with that version, and the About page and `mg --version` show it.
   view says once what the fingers do. The mouse and the keys work as before.
 - **The app can go on a phone's home screen**: **Add to Home screen** or **Install app** in the browser's
   menu gives it an icon, and from there it opens full screen, without the address bar (Help → *On a phone*).
+- **A new icon**: a cube whose two front sides are an M, on the home screen, in the browser's tab and beside the
+  app's name.
 - **An upload that is interrupted goes on from where it stopped** (#70), on a phone and on a computer. If the
   connection drops, the network changes or the phone locks, the page says that it is waiting and goes on by
   itself. If the page was closed, or the app was restarted, the scan says how much has arrived ("Upload stopped at
