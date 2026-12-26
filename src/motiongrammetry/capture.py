@@ -218,6 +218,8 @@ def _side_missing(where, cams, seen, n, unsaid) -> tuple[str, str, str, str]:
             text = f"The object was out of the picture while you passed {side}. {hole}"
         elif ends:
             text = f"You stopped before going all the way around: {side} was not filmed. {hole}"
+        elif max(edges) - min(edges) > 0.05 * n:  # e.g. from the middle to one side, back, and to the other
+            text = f"The pictures don't go all the way around: {side} was not filmed. {hole}"
         else:
             text = f"There are no usable pictures of {side}: you may have passed it too quickly. {hole}"
     if unsaid:

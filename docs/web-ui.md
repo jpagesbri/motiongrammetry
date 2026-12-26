@@ -36,6 +36,15 @@ mg ui --allow-host my-pc.example.ts.net   # also opened as that name (repeatable
   browser allows it (over HTTPS). For the list, `/api/workspaces` also
   gives each scan's `last_stage`, `stale` steps, `new_video` (uploaded after the keyframes were made), `upload` (an unfinished one) and
   `video_size` (an uploaded one, stored in the scan).
+- **Capture check** (`capture.py`, `static/capture.js`), on a phone in Assisted: is the video good enough, while you
+  are still by the object? [How it decides](#the-capture-check) is below.
+  - **It starts with the upload's end, on the server.** The request that starts an upload carries the run to start
+    after it (`then`: stages, options, and `check`: what was filmed and how), kept in `upload.json`. Answers given
+    later go to `POST /answers`, for the steps that have not started yet. The page can be closed all the time.
+  - **`check` in `/run`** makes the job ask `capture.judge` after SfM. *Good* carries on; the others end the job as
+    `paused`. A check that breaks never stops a run. The verdict is in `.ui/capture.json`, so it survives a restart,
+    and lapses when the video changes or an earlier step runs again. `choice: "build"` marks that you went on anyway.
+  - Manual, the desktop and the command line send no `then` and no `check`: nothing changes there.
 - **3D and Photos by touch** (`static/phoneviews.js`, `static/touch.js`): the Preview's own canvases, on a
   phone. In 3D the fingers go through the same controls as the mouse (`navigation.js`). A row at the
   bottom shows one layer at a time (Edited, Colour, Plain, Raw, Points: the dense cloud, else the sparse
