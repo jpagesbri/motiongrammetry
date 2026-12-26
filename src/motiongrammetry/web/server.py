@@ -425,7 +425,7 @@ class Job:
         with self.lock:
             return {"status": self.status, "current": self.current, "stages": self.info,
                     "failure": self.failure, "paused": self.paused,
-                    "checking": self.checking, "joining": self.joining, "capture": self.capture, "log": self.lines[since:], "next": len(self.lines)}
+                    "checking": self.checking, "joining": self.join is not None, "capture": self.capture, "log": self.lines[since:], "next": len(self.lines)}
 
 
 def _clock() -> float:

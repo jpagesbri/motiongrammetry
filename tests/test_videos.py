@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 import pytest
 
+from motiongrammetry import cli
 from motiongrammetry.checks import apart_diag
 from motiongrammetry.diagnostics import EXIT_CRASH, EXIT_GATE
 from motiongrammetry.frames import by_video, extract_keyframes, extract_videos, per_video, video_of
@@ -120,6 +121,21 @@ def test_keyframes_know_which_video_they_are_from(tmp_path):
     assert per_video(alone)[0]["keyframes"] == len(one)
     back = extract_videos({1: None}, out, info, 12, 30, 640, 0.35)  # the second one taken out
     assert sorted(p.name for p in out.glob("*.jpg")) == sorted(one) and "videos" not in back and back["keyframes"] == alone["keyframes"]
+
+
+def test_the_command_line_adds_a_video_as_the_web_app_does(tmp_path):
+    a, b, c = film(tmp_path / "a.mp4"), film(tmp_path / "b.mp4", seed=1), film(tmp_path / "c.mp4", seed=2)
+    ws, o = Workspace(tmp_path / "w"), ["--num", "12"]
+    many = lambda: {n: len(x) for n, x in by_video([p.name for p in ws.frame_paths()]).items()}  # noqa: E731
+    assert cli.main(["frames", str(b), str(ws.root), "--add", *o]) != 0  # there is nothing to add it to
+    cli.main(["frames", str(a), str(ws.root), *o])
+    first = many()[1]
+    cli.main(["frames", str(b), str(ws.root), "--add", *o])
+    assert many().keys() == {1, 2}
+    job = Job.__new__(Job)  # the command of the run that joins a video
+    job.ws, job.work, job.video, job.options = Workspace(tmp_path / "scan"), ws, {1: None, 2: None, 3: str(c)}, {"num": 12}
+    subprocess.run(job._cmd("frames"), check=True, capture_output=True)
+    assert many().keys() == {1, 2, 3} and many()[1] == first and "--keep" in job._cmd("mask") and "--keep" not in job._cmd("sfm")
 
 
 def test_the_pictures_of_two_videos_are_compared_all_across_both():
