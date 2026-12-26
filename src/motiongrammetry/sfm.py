@@ -22,6 +22,7 @@ from pathlib import Path
 import numpy as np
 import pycolmap
 
+from .checks import JOIN_LINKS, apart_diag
 from .frames import by_video, video_of
 from .workspace import Workspace
 
@@ -86,7 +87,7 @@ def links_across(db: Path, recon: pycolmap.Reconstruction) -> dict[int, dict]:
             return np.c_[xy, np.ones(len(xy))]
 
         for pair, geometry in zip(*d.read_two_view_geometries()):
-            a, b = pycolmap.pair_id_to_image_pair(pair) if isinstance(pair, (int, np.integer)) else pair
+            a, b = _both(pair)
             va, vb, m = video_of(names[a]), video_of(names[b]), geometry.inlier_matches
             if va == vb or len(m) < LINK_LEAST or names[a] not in placed or names[b] not in placed:
                 continue
@@ -179,27 +180,20 @@ def run_sfm(
     sparse_root = ws.colmap / "sparse"
     sparse_root.mkdir(exist_ok=True)
     recon, n_models = _map(db, ws.frames, sparse_root, mapper)
-    if mapper == "global" and recon.num_reg_images() < 0.6 * len(frames):
-        log.warning("global mapper registered only %d/%d frames, trying incremental too",
-                    recon.num_reg_images(), len(frames))
+    joined, few = _videos_in(db, recon, videos, before), recon.num_reg_images() < 0.6 * len(frames)
+    apart = _disagree(joined)
+    # Without anything in common there is nothing the slower mapper could find
+    if mapper == "global" and (few or apart) and (not joined or _ties(db) >= JOIN_LINKS):
+        # The global mapper weighs all the ties at once, and a few false ones can bend it where videos share little. The
+        # incremental one adds a picture at a time and drops what does not fit: slower, but it can get these right.
+        log.warning("global mapper registered %d/%d frames%s, trying incremental too", recon.num_reg_images(), len(frames),
+                    " and the videos don't join" if apart else "")
         try:
             alt, alt_models = _map(db, ws.frames, ws.colmap / "sparse_incremental", "incremental")
         except RuntimeError:
             alt = None
-        if alt is not None and alt.num_reg_images() > recon.num_reg_images():
-            recon, mapper, n_models = alt, "incremental", alt_models
-        log.info("keeping %s model with %d frames", mapper, recon.num_reg_images())
-    joined = _videos_in(db, recon, videos, before)
-    if mapper == "global" and _disagree(joined):
-        # The global mapper weighs all the ties at once, and a few false ones can bend it where the videos share little.
-        # The incremental one adds a picture at a time and drops what does not fit: slower, but it can get these right.
-        log.warning("the videos don't join with the global mapper, trying incremental too")
-        try:
-            alt, alt_models = _map(db, ws.frames, ws.colmap / "sparse_incremental", "incremental")
-            theirs = _videos_in(db, alt, videos, before)
-        except RuntimeError:
-            theirs = None
-        if theirs and not _disagree(theirs):
+        theirs = _videos_in(db, alt, videos, before) if alt is not None else []
+        if alt is not None and (not _disagree(theirs) if joined else alt.num_reg_images() > recon.num_reg_images()):
             recon, mapper, n_models, joined = alt, "incremental", alt_models, theirs
         log.info("keeping %s model with %d frames", mapper, recon.num_reg_images())
 
@@ -234,6 +228,19 @@ def run_sfm(
         info["videos"] = joined
     log.info("SfM: %s", info)
     return info
+
+
+def _ties(db: Path) -> int:
+    """How many pairs of pictures of different videos have enough matches."""
+    with pycolmap.Database.open(str(db)) as d:
+        names = {i.image_id: i.name for i in d.read_all_images()}
+        found = [(_both(p), len(g.inlier_matches)) for p, g in zip(*d.read_two_view_geometries())]
+    return sum(n >= LINK_LEAST and video_of(names[a]) != video_of(names[b]) for (a, b), n in found)
+
+
+def _both(pair) -> tuple[int, int]:
+    """The two pictures of a pair, however this version of pycolmap gives it."""
+    return pycolmap.pair_id_to_image_pair(pair) if isinstance(pair, (int, np.integer)) else pair
 
 
 def _centres(recon: pycolmap.Reconstruction) -> dict[str, np.ndarray]:
@@ -273,8 +280,6 @@ def _videos_in(db: Path, recon: pycolmap.Reconstruction, videos: dict[int, list[
 
 
 def _disagree(videos: list[dict]) -> bool:
-    from .checks import apart_diag
-
     return apart_diag({"videos": videos}) is not None
 
 
