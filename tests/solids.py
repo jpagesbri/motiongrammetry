@@ -85,3 +85,55 @@ def lumpy(seed=0):
         d /= np.linalg.norm(d)
         r += rng.uniform(-0.3, 0.45) * np.exp(-(1 - v @ d) / rng.uniform(0.01, 0.12))
     return v * r[:, None] * 50, np.array(m.faces)
+
+
+def _turned(P, c, degrees):
+    """The places as seen by something turned about the y axis through ``c``."""
+    a = np.radians(degrees)
+    p = P - np.array(c)
+    return np.stack([np.cos(a) * p[..., 0] - np.sin(a) * p[..., 2], p[..., 1], np.sin(a) * p[..., 0] + np.cos(a) * p[..., 2]], -1)
+
+
+def step(small=30, **kw):
+    """Two cylinders end to end on one axis: 34 across and 50 long, then ``small`` across and 50 long."""
+    return _mesh(lambda P: np.minimum(_cylinder(P, (0, 0, 25), 17, 25), _cylinder(P, (0, 0, 74), small / 2, 26)), (-22, -22, -6), (22, 22, 106), **kw)
+
+
+def leaning(degrees=6, **kw):
+    """A rod 30 across and 60 high that leans on a plate 100 x 60 x 16 (its top is at z = 0)."""
+    return _mesh(lambda P: np.minimum(_box(P, (0, 0, -8), (50, 30, 8)), _cylinder(_turned(P, (0, 0, 0), degrees), (0, 0, 25), 15, 35)),
+                 (-56, -36, -22), (56, 36, 68), **kw)
+
+
+def wedge(degrees=3, **kw):
+    """A block 80 x 50 x 40 whose top is tilted."""
+    return _mesh(lambda P: np.maximum(_box(P, (0, 0, 0), (40, 25, 30)), _turned(P, (0, 0, 10), degrees)[..., 2]), (-46, -31, -36), (46, 31, 36), **kw)
+
+
+def ell(**kw):
+    """An L: a foot 80 x 40 x 15 and an upright 15 x 40 x 60 at its end."""
+    return _mesh(lambda P: np.minimum(_box(P, (0, 0, 7.5), (40, 20, 7.5)), _box(P, (-32.5, 0, 30), (7.5, 20, 30))), (-46, -26, -6), (46, 26, 66), **kw)
+
+
+def pocket(**kw):
+    """A block 80 x 60 x 30 with a pocket 40 x 30 and 15 deep in its top."""
+    return _mesh(lambda P: np.maximum(_box(P, (0, 0, 0), (40, 30, 15)), -_box(P, (5, 0, 10), (20, 15, 10))), (-46, -36, -21), (46, 36, 21), **kw)
+
+
+def cup(**kw):
+    """A cup 60 across and 70 high, its wall 8 and its floor 10 thick."""
+    return _mesh(lambda P: np.maximum(_cylinder(P, (0, 0, 35), 30, 35), -_cylinder(P, (0, 0, 45), 22, 35)), (-36, -36, -6), (36, 36, 76), **kw)
+
+
+def holes(**kw):
+    """A plate 100 x 50 x 14 with two holes 16 and one 24 across."""
+    return _mesh(lambda P: np.maximum.reduce([_box(P, (0, 0, 0), (50, 25, 7)), -_cylinder(P, (-34, 0, 0), 8, 15), -_cylinder(P, (34, 0, 0), 8, 15),
+                                              -_cylinder(P, (0, 0, 0), 12, 15)]), (-56, -31, -13), (56, 31, 13), **kw)
+
+
+def without_underside(mesh, z):
+    """The same surface as a scan of it standing on a table: nothing below ``z``."""
+    v, f = mesh
+    f = f[v[f][:, :, 2].min(1) > z]
+    used, f = np.unique(f, return_inverse=True)
+    return v[used], f.reshape(-1, 3)

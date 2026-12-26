@@ -70,6 +70,8 @@ lazy-loader==0.6
     # via scikit-image
 llvmlite==0.50.0
     # via numba
+manifold3d==4.0.0
+    # via -r docker/requirements-nvidia.in
 markupsafe==3.0.4
     # via
     #   flask
@@ -91,6 +93,7 @@ numpy==2.5.4
     # via
     #   -r docker/requirements-nvidia.in
     #   imageio
+    #   manifold3d
     #   numba
     #   onnxruntime-gpu
     #   open3d

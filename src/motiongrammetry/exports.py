@@ -24,6 +24,7 @@ CONTENTS = {
     "textured": ("Textured model", ("glb", "obj")),
     "mesh": ("Clean mesh, vertex colours", ("glb", "ply", "obj")),
     "print": ("3D print", ("stl", "3mf")),
+    "shapes": ("Model made of shapes", ("stl",)),
     "raw": ("Raw mesh before cleanup", ("ply", "obj", "glb")),
     "cloud": ("Dense point cloud", ("ply",)),
     "cameras": ("Cameras and sparse points", ("colmap",)),
@@ -37,6 +38,9 @@ BUILD = 1  # bump when a change here makes earlier files wrong: they are built a
 
 def sources_of(ws: Workspace, custom: bool) -> dict[str, Path | None]:
     """What each content is made from, None when this scan (or version) does not have it."""
+    from . import shapemodel
+
+    model = shapemodel.current(ws)  # built on the clean mesh, or on the edits
     c = ws.mesh / "custom"
     mesh = c / "mesh_clean.ply" if custom else ws.mesh / "mesh_clean.ply"
     textured = c / "textured.ply" if custom else ws.mesh / "textured.ply"
@@ -44,6 +48,7 @@ def sources_of(ws: Workspace, custom: bool) -> dict[str, Path | None]:
     raws = [ws.root / RAW_MESH[p] for p in [ws.mesh_producer(used), "mvs", "vggt"] if p]
     have = lambda p: p if p is not None and p.exists() else None  # noqa: E731
     return {"textured": have(textured), "mesh": have(mesh), "print": have(mesh),
+            "shapes": model[0] if model and (model[1] == "edited") == custom else None,
             "raw": None if custom else next((p for p in raws if p.exists()), None),
             "cloud": None if custom else have(ws.root / "mvs/scene_dense.ply"),
             "cameras": None if custom else have(ws.sparse / "images.bin")}
@@ -264,7 +269,9 @@ def _build(ws: Workspace, item: dict, plan: dict, out_dir: Path) -> dict:
             ext = float(np.ptp(v @ T[:3, :3].T, axis=0)[1])
             if ext > 0:
                 T = np.diag([*(3 * [height * unit / ext]), 1.0]) @ T
-        if fmt == "glb":
+        if content == "shapes":
+            entry["info"] = _write_model(ws, src, T, scale is None and height is None, tmp, entry["issues"])
+        elif fmt == "glb":
             export_glb(src, tmp.with_suffix(".glb"), T)
             tmp.with_suffix(".glb").replace(tmp)
         elif content == "cloud":  # Open3D: OpenMVS adds per-point view lists trimesh cannot read
@@ -291,7 +298,7 @@ def _build(ws: Workspace, item: dict, plan: dict, out_dir: Path) -> dict:
                 for n, data in extra.items():
                     z.writestr(n, data)
         tmp.replace(dst)
-        entry["info"] = {"up": up, "height_mm": height}
+        entry["info"] = {**entry.get("info", {}), "up": up, "height_mm": height}
     if scale is not None:
         entry["info"]["real_size"] = True
     if item["behind"]:
@@ -299,6 +306,28 @@ def _build(ws: Workspace, item: dict, plan: dict, out_dir: Path) -> dict:
                                 f"the {entry['label'].lower()} was made before the cameras were re-run",
                                 "hint": "run the steps after SfM again"})
     return entry
+
+
+def _write_model(ws: Workspace, src: Path, T: np.ndarray, relative: bool, tmp: Path, issues: list) -> dict:
+    """The model made of shapes as an STL for slicers and CAD: Z-up, in millimetres. It is closed already, so nothing is rebuilt.
+    Without a real size (``relative``) it is as large as the Shapes panel says, 1 u = 1 mm, and it says so."""
+    import trimesh
+
+    from . import shapemodel
+
+    m = trimesh.load(str(src), force="mesh", process=False)
+    if relative:
+        size = shapemodel.load(ws)["size"]
+        T = np.diag([*(3 * [100 / size]), 1.0]) @ T
+        issues.append({"level": "warning", "code": "no-real-size", "message": "not at a real size: the lengths are relative, with the object's size taken as 100 mm",
+                       "hint": "set the real size from one known length (Preview, Real size) and export again"})
+    m.apply_transform(T)
+    m.vertices = m.vertices[:, [0, 2, 1]] * [1, -1, 1]  # Y-up -> Z-up, as the print
+    m.export(str(tmp), file_type="stl")
+    back = trimesh.load(str(tmp), file_type="stl", force="mesh")  # as a slicer reads it: rounded, its corners matched up again
+    if not back.is_watertight:
+        issues.append({"level": "warning", "code": "not-watertight", "message": "the STL is not watertight", "hint": "let the slicer repair it"})
+    return {"size_mm": m.extents.round(2).tolist(), "watertight": bool(back.is_watertight)}
 
 
 def defaults(ws: Workspace) -> dict:

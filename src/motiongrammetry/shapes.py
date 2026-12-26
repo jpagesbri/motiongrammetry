@@ -22,7 +22,7 @@ from .workspace import Workspace
 log = logging.getLogger(__name__)
 
 FOLDER, RESULT = "shapes", "shapes.json"
-BUILD = 1  # bump when the search changes: earlier results are outdated
+BUILD = 2  # bump when the search changes: earlier results are outdated
 TOLERANCES = (0.1, 1.0)  # % of the object's size
 DEFAULT_TOLERANCE = 0.4
 # A face's label: 2k matched by shape k, 2k + 1 absorbed by it, LEFT + j in leftover j, BITS in one too small to list
@@ -123,14 +123,15 @@ class Photos:
 
 
 # ---- the search -----------------------------------------------------------------------------------
-def _leftovers(s, shapes, owner) -> tuple[np.ndarray, list[np.ndarray], np.ndarray]:
-    """The faces no shape takes, as connected areas: per face the area it is in (-1 none, -2 too small to list), the areas."""
+def areas_of(s, where: np.ndarray) -> tuple[np.ndarray, list[np.ndarray]]:
+    """Some of the faces (a mask) as connected areas, the largest first: per face the area it is in (-1 none, -2 too small to
+    list), and the areas."""
     from .shapefit import _parts
 
-    out = np.full(len(owner), -1)
-    left = np.flatnonzero(owner < 0)
+    out = np.full(len(where), -1)
+    left = np.flatnonzero(where)
     if not len(left):
-        return out, [], left
+        return out, []
     has = np.zeros(len(s.X), bool)
     has[s.cell[left]] = True
     part = _parts(has, s.pairs)[s.cell[left]]
@@ -141,12 +142,45 @@ def _leftovers(s, shapes, owner) -> tuple[np.ndarray, list[np.ndarray], np.ndarr
     for j, p in enumerate(big):
         areas.append(left[part == p])
         out[areas[-1]] = j
-    return out, areas, left
+    return out, areas
+
+
+def about_area(s, i: np.ndarray, photos: Photos | None) -> dict:
+    """An area's place and size, and the photos that see it."""
+    from .shapefit import _quantiles, facing
+
+    X, w = s.FX[i], s.FA[i]
+    return {"share": float(w.sum()), "at": (np.average(X, axis=0, weights=w) * s.size + s.centre).tolist(),
+            "across": float(np.linalg.norm([np.ptp(_quantiles(X[:, k], w, (0.02, 0.98))) for k in range(3)]) * s.size),
+            "facing": facing(s, i), "near": None, "off": None,
+            "photos": photos.of(X * s.size + s.centre, s.FN[i], s.size) if photos else []}
+
+
+def photos_of(ws: Workspace, path: Path, v: np.ndarray, f: np.ndarray) -> tuple[Photos | None, str | None]:
+    """The scan's photos and the cameras they were placed by, when the mesh is of those cameras."""
+    cameras = _cameras(ws)
+    if cameras and not made_before_cameras(ws, path):
+        try:
+            return Photos(ws, v, f), cameras
+        except Exception as e:  # the shapes are worth having without them
+            log.warning("no photos for the leftovers: %s", e)
+    return None, None
+
+
+def read_mesh(path: Path) -> tuple[np.ndarray, np.ndarray]:
+    import open3d as o3d
+
+    m = o3d.io.read_triangle_mesh(str(path))
+    v, f = np.asarray(m.vertices), np.asarray(m.triangles)
+    if len(f) < 4:
+        raise RuntimeError(f"{path.name} has no surface to look at")
+    return v, f
 
 
 def look(v: np.ndarray, f: np.ndarray, tolerance: float = DEFAULT_TOLERANCE, photos: Photos | None = None, progress=None):
     """The shapes of a mesh, their measurements and what is left: (result, a label per face)."""
     from . import shapefit as sf
+    from . import shapesolid as sl
 
     say = progress or (lambda share, what: None)
     tol = tolerance / 100
@@ -164,7 +198,7 @@ def look(v: np.ndarray, f: np.ndarray, tolerance: float = DEFAULT_TOLERANCE, pho
     at = np.empty(len(shapes) + 1, int)
     at[order], at[-1] = np.arange(len(shapes)), -1
     shapes, owner = [shapes[k] for k in order], at[owner]
-    say(0.82, "measuring")
+    say(0.8, "measuring")
     found = [sf.measure(s, x, np.flatnonzero((owner == k) & ~absorbed), np.flatnonzero((owner == k) & absorbed), tol)
              for k, x in enumerate(shapes)]
     result = {"size": s.size, "tolerance": tolerance, "suits": sf.suits(found, tol),
@@ -182,13 +216,11 @@ def look(v: np.ndarray, f: np.ndarray, tolerance: float = DEFAULT_TOLERANCE, pho
     pair, n = np.unique(np.sort(np.c_[a[ok], b[ok]], 1), axis=0, return_counts=True)
     touching = {(int(i), int(j)) for (i, j), k in zip(pair, n) if k >= 6}
 
-    part, areas, _ = _leftovers(s, shapes, owner)
+    part, areas = areas_of(s, owner < 0)
     leftovers = []
     for j, i in enumerate(areas):
         X, w = s.FX[i], s.FA[i]
-        item = {"share": share(i), "at": (np.average(X, axis=0, weights=w) * s.size + s.centre).tolist(),
-                "across": float(np.linalg.norm([np.ptp(sf._quantiles(X[:, k], w, (0.02, 0.98))) for k in range(3)]) * s.size),
-                "facing": sf.facing(s, i), "near": None, "off": None}
+        item = about_area(s, i, photos)
         # the shape it is on or beside, and how far it stands out of it (+) or lies in it (-)
         best = None
         for k, x in enumerate(shapes):
@@ -201,11 +233,13 @@ def look(v: np.ndarray, f: np.ndarray, tolerance: float = DEFAULT_TOLERANCE, pho
         if best:
             d = sf.distance(best[2].kind, best[2].q, X)[0] * best[2].side
             item.update(near=best[1], off=float(sf._quantiles(d, w, (0.5,))[0] * s.size))
-        item["photos"] = photos.of(X * s.size + s.centre, s.FN[i], s.size) if photos else []
         leftovers.append(item)
-        say(0.85 + 0.14 * (j + 1) / len(areas), "finding the photos that show what is left")
+        say(0.83 + 0.14 * (j + 1) / len(areas), "finding the photos that show what is left")
     result.update(shapes=found, relations=sf.relations(found, touching, tol, s.size), leftovers=leftovers,
                   bits=share(part == -2), tried=len(found))
+
+    say(0.97, "working out the parts they make")
+    result["plans"] = {k: sl.plan(s, shapes, owner, absorbed, found, tol, k == "tidy") for k in ("tidy", "measured")}
 
     label = np.where(owner >= 0, 2 * owner + absorbed, np.where(part >= 0, LEFT + part, BITS))
     if s.parent is not None:  # faces split for the search: each whole one goes where most of it went
@@ -224,27 +258,14 @@ def look(v: np.ndarray, f: np.ndarray, tolerance: float = DEFAULT_TOLERANCE, pho
 
 def detect(ws: Workspace, tolerance=None, progress=None) -> dict:
     """Look for the shapes of the scan's mesh and keep them. The mesh itself is only read."""
-    import open3d as o3d
-
     tolerance = check_tolerance(tolerance)
     src = source(ws)
     if src is None:
         raise RuntimeError("no clean mesh yet: run Clean first")
     path, kind = src
     stamp, t0 = _stamp(path), time.monotonic()
-    m = o3d.io.read_triangle_mesh(str(path))
-    v, f = np.asarray(m.vertices), np.asarray(m.triangles)
-    if len(f) < 4:
-        raise RuntimeError(f"{path.name} has no surface to look at")
-    cameras, photos = _cameras(ws), None
-    if cameras and not made_before_cameras(ws, path):
-        try:
-            photos = Photos(ws, v, f)
-        except Exception as e:  # the shapes are worth having without them
-            log.warning("no photos for the leftovers: %s", e)
-            cameras = None
-    else:
-        cameras = None
+    v, f = read_mesh(path)
+    photos, cameras = photos_of(ws, path, v, f)
     result, labels = look(v, f, tolerance, photos, progress)
     d = ws.folder(FOLDER)
     name = f"labels-{time.time_ns()}.bin"
@@ -268,47 +289,59 @@ def load(ws: Workspace) -> dict | None:
         return None
 
 
-def outdated(ws: Workspace, d: dict) -> str | None:
-    """Why the shapes no longer apply, or None."""
+def mesh_changed(ws: Workspace, mesh: dict) -> str | None:
+    """Why what was made on a mesh (its record: file and stamp) no longer applies, or None."""
     src = source(ws)
     if src is None:
         return "the mesh they were found on is gone"
     path, kind = src
-    if str(path.relative_to(ws.root)) != d["mesh"]["file"]:
+    if str(path.relative_to(ws.root)) != mesh["file"]:
         return "you edited the mesh since" if kind == "edited" else "the edited mesh they were found on no longer applies"
-    if _stamp(path) != d["mesh"]["stamp"]:
+    if _stamp(path) != mesh["stamp"]:
         return "you edited the mesh since" if kind == "edited" else "the clean mesh changed since"
-    return "the way shapes are found changed since" if d.get("build") != BUILD else None
+    return None
+
+
+def outdated(ws: Workspace, d: dict) -> str | None:
+    """Why the shapes no longer apply, or None."""
+    return mesh_changed(ws, d["mesh"]) or ("the way shapes are found changed since" if d.get("build") != BUILD else None)
 
 
 def state(ws: Workspace) -> dict:
-    """For the page: the shapes last found, whether they still apply, and the real size as it is now."""
+    """For the page: the shapes last found, whether they still apply, the real size as it is now, and the model built from them."""
+    from . import shapemodel
+
     d, src = load(ws), source(ws)
     if d and d.get("cameras") != _cameras(ws):  # the photos' cameras are not the ones they were looked up with
         d["leftovers"] = [{**x, "photos": []} for x in d["leftovers"]]
     behind = bool(src and made_before_cameras(ws, src[0]))
     return {"available": src is not None, "source": src[1] if src else None, "result": d,
             "outdated": outdated(ws, d) if d else None, "mm_per_unit": None if behind else mm_per_unit(ws), "behind": behind,
-            "default_tolerance": DEFAULT_TOLERANCE}
+            "default_tolerance": DEFAULT_TOLERANCE, **shapemodel.state(ws, d)}
+
+
+def labels(ws: Workspace, d: dict) -> np.ndarray:
+    return np.frombuffer((ws.root / FOLDER / d["labels"]).read_bytes(), "<u2")
+
+
+def packed(v: np.ndarray, f: np.ndarray) -> bytes:
+    """A mesh for the page: uint32 vertices, uint32 faces, xyz float32, faces uint32. What each face carries comes after it."""
+    return np.array([len(v), len(f)], "<u4").tobytes() + np.asarray(v, "<f4").tobytes() + np.asarray(f).astype("<u4").tobytes()
 
 
 def surface(ws: Workspace) -> bytes:
-    """The mesh the shapes were found on with each face's label, for the page: uint32 vertices, uint32 faces, xyz float32,
-    faces uint32, labels uint16. Refused once that mesh has changed: the labels are of the other one."""
-    import open3d as o3d
-
+    """The mesh the shapes were found on with each face's label (uint16), for the page. Refused once that mesh has changed: the
+    labels are of the other one."""
     d = load(ws)
     if d is None:
         raise FileNotFoundError("shapes")
     path = ws.root / d["mesh"]["file"]
     if not path.exists() or _stamp(path) != d["mesh"]["stamp"]:
         raise ValueError("the mesh changed since these shapes were found: find them again")
-    labels = np.frombuffer((ws.root / FOLDER / d["labels"]).read_bytes(), "<u2")
-    m = o3d.io.read_triangle_mesh(str(path))
-    v, f = np.asarray(m.vertices, "<f4"), np.asarray(m.triangles).astype("<u4")
-    if len(labels) != len(f):
+    of, (v, f) = labels(ws, d), read_mesh(path)
+    if len(of) != len(f):
         raise ValueError("the shapes don't fit the mesh: find them again")
-    return np.array([len(v), len(f)], "<u4").tobytes() + v.tobytes() + f.tobytes() + labels.tobytes()
+    return packed(v, f) + of.tobytes()
 
 
 # ---- in words ---------------------------------------------------------------------------------------

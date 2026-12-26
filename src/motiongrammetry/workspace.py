@@ -8,7 +8,8 @@ work/
   mvs/             OpenMVS intermediates
   vggt/            feed-forward depth maps and fused mesh
   mesh/            results (mesh_clean.ply, textured.ply + PNG; custom/: the editor's versions)
-  shapes/          the flat faces, cylinders and spheres found on it (shapes.py)
+  shapes/          the flat faces, cylinders and spheres found on it (shapes.py), and the clean model built from them
+                   (model.json and its folder, shapemodel.py)
   .ui/exports/     files exported on request (exports.py), each with what it was made from
   logs/            one full log per stage run + history.jsonl
   manifest.json    per-stage stats and diagnostics
