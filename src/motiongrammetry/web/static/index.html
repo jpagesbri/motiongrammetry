@@ -1858,9 +1858,11 @@ async function runStages(stages, ask = runMode === 'assisted') {
   // phone's Start and Carry on stop on it in both.)
   if (ask) asChoices ||= await api('/api/assist');
   const pause_on = ask ? asChoices.pause_on : [];
-  await api(`/api/workspaces/${current}/run`, { method: 'POST', body: JSON.stringify({ stages, options: runOptions(), pause_on }) });
+  // On a phone the capture is judged once the cameras are placed, and the computer decides whether to go on
+  const check = ask && phone.on && stages.includes('sfm') && stages.at(-1) !== 'sfm' ? { subject: AS.subject, coverage: AS.coverage } : undefined;
+  await api(`/api/workspaces/${current}/run`, { method: 'POST', body: JSON.stringify({ stages, options: runOptions(), pause_on, check }) });
   liveTracks = {}; trackState = { stage: null }; trackSince = 0; stepsClosed.clear(); setLogMode('live'); lastFailure = null;
-  jobSnap = { status: 'running', current: stages[0], stages: Object.fromEntries(stages.map((s, i) => [s, { status: i ? 'queued' : 'running' }])) };
+  jobSnap = { status: 'running', checking: !!check, current: stages[0], stages: Object.fromEntries(stages.map((s, i) => [s, { status: i ? 'queued' : 'running' }])) };
   AS.waiting = stages; AS.cpStopped = null; renderRun();
 }
 const asRun = runStages;
@@ -2857,7 +2859,7 @@ mobile = phoneScan({
   onPhone: () => phone.on, tapModel, showLayer, switchLayer, setDisplay, layerOn, orient: () => $('orientBtn').click(),
   get display() { return display; }, get orientDirty() { return OR.dirty; },
   photo: { FV, flags: fvFlags, draw: fvDraw, step: fvStep, beside: fvBeside, geom: fvGeom, zoomAt: fvZoomAt },
-  runStages: (stages) => runStages(stages, true),
+  runStages: (stages) => runStages(stages, true), options: runOptions, modeOf: modeFor,
   choose(key, v) { AS[key] = v; asApplyChoices(); renderRun(); },
   elapsed(st) {  // seconds a running step has taken, on the server's clock when its log says when it started
     const t0 = liveTracks[st]?.steps.find((s) => s.t0 != null)?.t0, j = jobSnap?.stages?.[st];

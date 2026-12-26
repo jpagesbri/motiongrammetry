@@ -16,6 +16,9 @@ plain JSON and PUT, which is all that the app's own pages need:
   PUT  /api/workspaces/<ws>/upload?key=K&offset=N   a piece
   POST /api/workspaces/<ws>/upload/discard          {"id"}
 
+"then" in the request that starts one, {"stages", "options", "check"} as in /run, is the run to start as soon as
+the video is all here: the computer does it, so it happens with the phone locked or gone. /answers changes it.
+
 Who sends: ``key``, a random word that the page makes. Starting or continuing with another key takes the
 upload over, and the page that had it is refused from then on, so two of them never mix. One key means one
 file in one page, so its pieces can only differ in how late they come, which the offset settles.
@@ -43,7 +46,7 @@ import time
 from http import HTTPStatus
 from pathlib import Path
 
-from ..workspace import Workspace
+from ..workspace import STAGES, Workspace
 
 log = logging.getLogger(__name__)
 
@@ -237,7 +240,27 @@ class Uploads:
         if len(data) != sum(b - a for a, b in spans):
             raise ValueError("the upload's sample of the video is not the right one")
         return {"key": key, "name": video_name(body.get("name")), "size": size, "sample": data, "spans": spans,
-                "replace": body.get("replace") is True, "instead": body.get("instead")}
+                "replace": body.get("replace") is True, "instead": body.get("instead"), "then": Uploads._then(body.get("then"))}
+
+    @staticmethod
+    def _then(then) -> dict | None:
+        if then is None:
+            return None
+        if not isinstance(then, dict) or not isinstance(then.get("stages"), list) or not then["stages"] or set(then["stages"]) - set(STAGES):
+            raise ValueError("then must be a run: its stages, options and check")
+        from .server import App
+
+        then = {"stages": then["stages"], "options": then.get("options") or {}, "check": then.get("check")}
+        App._run_asked(then["options"], then["check"])
+        return then
+
+    def answered(self, ws: Workspace, options: dict, check: dict) -> bool:
+        """Other options for the run that follows the upload, if there is one on its way."""
+        up = self.get(ws)
+        if not up or not up.get("then"):
+            return False
+        self._save(ws, up | {"then": {**up["then"], "options": options, "check": check}})
+        return True
 
     def create(self, name: str, body) -> dict:
         """A new scan with its upload: when that can't be, no scan either."""
@@ -285,13 +308,13 @@ class Uploads:
                 log.warning("%s: the stored part of %s is not the video's: starting over", ws.root.name, up["name"])
                 self._files(ws)[0].unlink()
             self._room(up["size"], ws, self.have(ws))
-            up |= {"key": want["key"], "replace": up["replace"] or want["replace"]}
+            up |= {"key": want["key"], "replace": up["replace"] or want["replace"], "then": want["then"] or up.get("then")}
             self._save(ws, up)
             return self._answer(ws, up)
 
     def _start(self, ws: Workspace, want: dict, fresh: bool) -> dict:
         up = {"id": secrets.token_hex(8), "key": want["key"], "name": want["name"], "size": want["size"],
-              "fingerprint": _hash(want["sample"]), "replace": want["replace"], "fresh": bool(fresh)}
+              "fingerprint": _hash(want["sample"]), "replace": want["replace"], "fresh": bool(fresh), "then": want["then"]}
         self._save(ws, up)
         self.app.set_meta(ws, upload_removed=None)
         return self._answer(ws, up)
@@ -419,6 +442,7 @@ class Uploads:
         if prev:
             prev.unlink(missing_ok=True)
         log.info("scan %s: %s uploaded (%s)%s", ws.root.name, dst.name, fmt_size(up["size"]), ", replacing the video it had" if old else "")
+        app.run_uploaded(ws, up.get("then"))
 
     # ---- discard, and what nobody continued -------------------------------------------------
     def _forget(self, ws: Workspace) -> None:

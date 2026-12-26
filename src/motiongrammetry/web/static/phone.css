@@ -63,6 +63,10 @@ header.topbar > :not(.mp-bar) { display: none !important; }
 .mp-bar-line.indet i { width: 30%; animation: indet 1.4s infinite linear; }
 .mp-note-box { margin: 14px 0; padding: 12px 14px; border-radius: 14px; font-size: 15px; background: var(--panel2); }
 .mp-note-box.warn { background: #3a2e10; color: #ffdf94; }
+.mp-note-box.ok { background: #12301f; color: #a9ecc9; }
+.mp-box { margin: 14px 0; padding: 14px; border-radius: 16px; background: var(--panel); }
+.mp-box p { margin: 2px 0 0 !important; }
+.mp-ring { display: block; width: 100%; max-height: 240px; }
 .mp-note-box.bad { background: #3a2024; color: #ffc9c9; }
 .mp-note-box p { margin: 4px 0 10px; overflow-wrap: anywhere; }
 .mp-fold { margin: 0 0 10px; padding: 0 12px; border-radius: 14px; background: var(--panel); }
@@ -191,6 +195,7 @@ body .cpv-map, body .cpv-strip { touch-action: none; }
 /* Progress */
 #mpNow { margin-bottom: 14px; }
 #mpNow .mp-fold { margin-top: 14px; }
+#mpNow .mp-fold[open] { padding-bottom: 14px; } #mpNow .mp-fold > summary + h3 { margin-top: 4px; }
 .runmsg { padding: 0; font-size: 15px; border: 0 !important; }
 .runmsg > :not(:empty) { padding: 0 0 12px; }
 .runmsg .err { min-height: 0; overflow-wrap: anywhere; }

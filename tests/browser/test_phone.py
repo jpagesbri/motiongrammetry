@@ -14,7 +14,6 @@ pytest.importorskip("playwright", reason="needs Playwright: uv pip install -e '.
 from playwright.sync_api import expect  # noqa: E402
 
 from motiongrammetry import checks  # noqa: E402
-from motiongrammetry.advice import CAMERA_PATH_CODES  # noqa: E402
 from motiongrammetry.workspace import Workspace  # noqa: E402
 from scan_fixture import EMPTY, KEYFRAMES, SCAN  # noqa: E402
 
@@ -105,6 +104,9 @@ class Job:
         self.snap = {"status": "running", "current": now, "failure": None, "paused": None, "log": [], "next": 0,
                      "stages": {s: {"status": "ok" if i < k else "running" if i == k else "queued", "start": 1} for i, s in enumerate(stages)}}
         return self.snap
+
+    def checking(self, now="frames"):
+        self.snap = {**self.running(ALL, now), "checking": True, "capture": None}
 
     def _run(self, route):
         body = json.loads(route.request.post_data)
@@ -336,7 +338,7 @@ def test_scan_names_and_messages_are_text(page, app):
 
 
 # ---------------------------------------------------------------- New scan and the upload
-def test_new_scan_uploads_the_video_then_starts_with_one_button(page, app, video):
+def test_new_scan_uploads_the_video_then_starts_by_itself(page, app, video):
     job = Job(page, "my-toy-2")
     (app.root / "my-toy" / ".ui").mkdir(parents=True)  # the name is taken: the new one gets a number
     home(page)
@@ -357,16 +359,11 @@ def test_new_scan_uploads_the_video_then_starts_with_one_button(page, app, video
     page.locator("[data-choice=turntable]").tap()
     expect(page.locator(".mp-chips [aria-pressed=true]")).to_have_count(2)
     assert page.evaluate("dispatchEvent(new Event('beforeunload', { cancelable: true }))") is False  # leaving asks first
+    job.checking()
     held[0].continue_()
-    expect(page.locator("#mpProgress")).to_have_attribute("data-now", "start")
+    expect(page.locator("#mpProgress")).to_have_attribute("data-now", "check")
     assert page.evaluate("dispatchEvent(new Event('beforeunload', { cancelable: true }))") is True
-    assert scans(app)["my-toy-2"].endswith("/my-toy-2/.ui/clip.mp4") and job.asked == []
-    fits(page, "ready to start")
-    page.locator("[data-act=go]").tap()
-    expect(page.locator("#mpProgress")).to_have_attribute("data-now", "run")
-    run = job.asked[0]
-    assert run["stages"] == ALL and run["pause_on"] == list(CAMERA_PATH_CODES)
-    assert run["options"]  # what was filmed set something
+    assert scans(app)["my-toy-2"].endswith("/my-toy-2/.ui/clip.mp4") and job.asked == []  # the computer started it
 
 
 def test_a_video_that_does_not_fit_creates_nothing_and_says_so(page, app, tmp_path):
@@ -387,6 +384,7 @@ def test_a_video_that_does_not_fit_creates_nothing_and_says_so(page, app, tmp_pa
 
 @pytest.mark.console_error(r"status of 507")  # the refusal
 def test_an_upload_refused_after_all_goes_back_to_new_scan(page, app, video):
+    Job(page, "later").checking()
     page.route("**/api/workspaces", lambda r: r.fulfill(status=507, json={"error": "not enough disk space: just now"})
                if r.request.method == "POST" else r.continue_())
     before = scans(app)
@@ -399,11 +397,11 @@ def test_an_upload_refused_after_all_goes_back_to_new_scan(page, app, video):
     assert scans(app) == before
     page.unroute("**/api/workspaces")
     page.locator("[data-again]").tap()
-    expect(page.locator("#mpProgress")).to_have_attribute("data-now", "start")
+    expect(page.locator("#mpProgress")).to_have_attribute("data-now", "check")
     assert scans(app)["later"]
 
 
-def test_film_again_replaces_the_video_and_offers_to_start_over(page, app, video):
+def test_film_again_replaces_the_video_and_a_video_that_fails_says_so(page, app, video):
     ws = Workspace(app.root / SCAN)
     give_video(app, SCAN)
     old = ws.output_mtime("frames") - 100
@@ -414,10 +412,11 @@ def test_film_again_replaces_the_video_and_offers_to_start_over(page, app, video
     page.locator("[data-button='0']").tap()
     expect(page.locator("#mpTitle")).to_have_text("Film again")
     expect(page.locator("#mpNameBox")).to_be_hidden()
-    page.locator("#mpFile").set_input_files(video)
-    expect(page.locator("#mpProgress")).to_have_attribute("data-now", "start")
+    page.locator("#mpFile").set_input_files(video)  # its few bytes are no video: the run that the computer starts can't read it
+    expect(page.locator("#mpProgress")).to_have_attribute("data-now", "failed", timeout=30_000)
+    expect(page.locator("#mpNow")).to_contain_text("Video can't be read")
     page.locator("#mpBack").tap()
-    expect(page.locator(f"[data-open={SCAN}] .st")).to_have_text("New video: not started yet")
+    expect(page.locator(f"[data-open={SCAN}] .st")).to_have_text("Pick keyframes: did not finish")
 
 
 # ---------------------------------------------------------------- a run

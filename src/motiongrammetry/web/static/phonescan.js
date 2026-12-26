@@ -21,6 +21,7 @@ import { checkUpload, uploadVideo, uploadNewScan, finishUpload, discardUpload, s
   size as bytes } from '/upload.js';
 import { openExport } from '/export.js';
 import { phoneViews } from '/phoneviews.js';
+import { verdictHtml, ring } from '/capture.js';
 
 const enc = encodeURIComponent;
 const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -38,6 +39,7 @@ const SAYS = {  // what a step does, in one sentence, while it runs
 const SUBJECT = { object: 'An object', figure: 'A figure or statue', person: 'A person', drone: 'Something big', other: 'Something else' };
 const COVERAGE = { around: 'All the way around', partial: 'Only one side', turntable: 'The object turned' };
 const ROW_LABEL = { overview: 'Results and general options' };  // Manual's "All steps" page, inside All steps
+const CHECK = ['frames', 'mask', 'sfm'];  // the capture check: what its verdict needs
 const FAILED = ['failed', 'gate-failed', 'preflight-failed'];
 const TIPS = [  // the filming tips and their drawings
   ['<circle cx="32" cy="32" r="9" fill="var(--accent)"/><path d="M32 10a22 22 0 1 1-20 13" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M8 28l4-7 6 5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>',
@@ -53,6 +55,7 @@ const sent = (a, b) => { const [n, u] = size(b), d = n < 10 ? 1 : 0, k = u === '
 export function phoneScan(P) {
   let screen = null, built = false, redo = null, upload = null, follow = 0, askedTab = null, undoing = false;
   let row = null, nowKey = '', stopping = null;   // the step unfolded in All steps; what mpNow shows; the run being stopped
+  let begun = null, owed = 0;                     // a scan whose run starts with its upload's end; answers not told yet
   const watch = {};                               // the list's running scans: { since, tracks, state, job }
   const label = (st) => P.info[st]?.[0] || st || '';
 
@@ -214,6 +217,7 @@ export function phoneScan(P) {
     return at < 0 ? [] : p.slice(at);
   }
   const pathOf = (w) => (w.stages.vggt && !w.stages.mvs ? P.paths.vggt : P.paths.mvs);
+  const undecided = (c) => !!c && c.verdict !== 'good' && !c.choice;  // the capture check waits for you
   const hasVideo = (name) => !!P.scans.find((w) => w.name === name)?.video;
   const hasScan = (name) => P.scans.some((w) => w.name === name);
   function status(w) {  // [kind, words, progress 0-1 or null]
@@ -221,11 +225,13 @@ export function phoneScan(P) {
     if (w.upload?.active && !upload) return ['run', stoppedText(w.upload), w.upload.offset / w.upload.size];
     if (w.job === 'running') {
       const j = watch[w.name]?.job, f = j?.current ? within(watch[w.name].tracks[j.current]) : null;
+      if (w.checking) { const all = (Math.max(0, CHECK.indexOf(j?.current)) + (f || 0)) / 3; return ['run', `Checking the capture · ${Math.round(100 * all)}%`, all]; }
       return ['run', j?.current ? label(j.current) + (f != null ? ` · ${Math.round(f * 100)}%` : '') : 'Running', f ?? 0];
     }
     if (w.upload) return ['warn', `Upload stopped at ${Math.floor(100 * w.upload.offset / w.upload.size)}%`];
     if (upload?.name === w.name) return ['bad', 'The upload failed'];
-    if (w.new_video) return ['mute', 'New video: not started yet'];
+    if (w.new_video && !(w.tried && [...FAILED, 'cancelled'].includes(w.last_status))) return ['mute', 'New video: not started yet'];
+    if (undecided(w.capture)) return [w.capture.verdict === 'gap' ? 'warn' : 'bad', `${w.capture.verdict === 'gap' ? 'Needs you' : 'Film again'}: ${w.capture.card}`];
     if (w.job === 'paused') return ['warn', 'Needs you: it stopped to ask something'];
     if (w.last_status === 'cancelled') return ['warn', 'Stopped'];
     if (FAILED.includes(w.last_status)) return ['bad', `${label(w.last_stage)}: did not finish`];
@@ -355,13 +361,15 @@ export function phoneScan(P) {
     const up = upload = { ...u, f: 0, state: 'sending', waiting: false, marks: [], moved: Date.now(), there: false };  // there: past the first check, the scan exists
     const waiting = (on) => { up.waiting = on; up.marks = []; uploadTick(); };
     const progress = (f) => { if (f < up.f) up.marks = []; up.f = f; up.moved = Date.now(); up.marks.push([up.moved, f * up.file.size]); while (up.marks.length > 2 && up.moved - up.marks[0][0] > 10000) up.marks.shift(); uploadTick(); };
+    // The computer checks the capture as soon as the video is there, whatever happens to this page. Not in Manual: you run the steps.
+    const then = () => (P.modeOf(up.name) === 'manual' ? undefined : { stages: P.paths.mvs, ...answers(up.name) });
     const onNew = screen === 'new';
     if (onNew) busyNew(true);
     awake();
     const timer = setInterval(uploadTick, 1000);
     try {
       if (up.fresh) {
-        await uploadNewScan(up.name, up.file, { progress, waiting, created: () => {
+        await uploadNewScan(up.name, up.file, { then, progress, waiting, created: () => {
           up.there = true; $('mpName').value = '';
           P.refreshList().catch(() => {});
           open(up.name, { tab: 'progress' });
@@ -370,8 +378,9 @@ export function phoneScan(P) {
         if (onNew && !up.instead) await checkUpload(up.file, up.name);
         up.there = true;
         if (onNew) { askedTab = 'progress'; if (depth() > 1) { const there = new Promise((ok) => addEventListener('popstate', ok, { once: true })); history.back(); await there; } else open(up.name, { tab: 'progress' }); }
-        await uploadVideo(up.name, up.file, { replace: up.replace, instead: up.instead, progress, waiting });
+        await uploadVideo(up.name, up.file, { replace: up.replace, instead: up.instead, then, progress, waiting });
       }
+      if (then()) { begun = up.name; setTimeout(() => { if (begun === up.name) { begun = null; changed(); } }, 8000); }
       await P.refreshList().then(() => P.current === up.name && P.refreshState()).catch(() => {});  // lost just now: Progress asks again
       if (upload === up) upload = null;
     } catch (e) {
@@ -401,6 +410,19 @@ export function phoneScan(P) {
       if (!phone.on) P.say(up.error ? `The upload stopped: ${esc(up.error)}` : `Uploaded into <b>${esc(up.name)}</b>`);
       changed(); cards();
     }
+  }
+  /** What was filmed and how, as far as it was said, and the options that follow from it. */
+  const answers = (name) => (name === P.current ? { options: P.options(), check: { subject: P.assist.subject, coverage: P.assist.coverage } }
+    : { options: {}, check: { subject: null, coverage: null } });
+  /** The computer has to know them before it uses them: told at each change, and again until it answered. */
+  async function tell(name = P.current, again = 0) {
+    const me = again || ++owed;
+    if (me !== owed || name !== P.current || !(upload?.name === name || P.job?.checking)) return;
+    try {
+      const r = await P.api(`/api/workspaces/${enc(name)}/answers`, { method: 'POST', body: JSON.stringify(answers(name)) });
+      if (r.used || !sending()) return;  // the upload may not have begun on the computer yet
+    } catch { /* no signal: again */ }
+    setTimeout(() => tell(name, me), 2000);
   }
   function busyNew(on) { document.querySelectorAll('#mpNew .mp-foot label').forEach((l) => { l.classList.toggle('off', on); l.querySelector('input').disabled = on; }); }
   function failNew(text, again = false) {
@@ -439,7 +461,7 @@ export function phoneScan(P) {
     return at >= 0 && at < p.length - left.length ? p.slice(at) : left;
   }
   function timeLeft() {  // from this scan's last runs, else the steps' usual ranges; nothing once it takes longer
-    const j = P.job, run = path().filter((st) => ['running', 'queued'].includes(j.stages[st]?.status));
+    const j = P.job, run = (j.checking ? CHECK : path()).filter((st) => ['running', 'queued'].includes(j.stages[st]?.status));
     let lo = 0, hi = 0;
     for (const st of run) {
       const el = st === j.current ? P.elapsed(st) / 60 : 0, own = P.lastDur[st];
@@ -454,24 +476,26 @@ export function phoneScan(P) {
     const s = P.state, j = P.job, f = P.failure;
     if (upload?.name === P.current) return { kind: upload.state === 'sending' ? 'upload' : 'lost' };
     if (!s) return { kind: 'loading' };
-    if (j?.status === 'running') return { kind: 'run', st: j.current };
+    if (j?.status === 'running') { begun = null; return j.checking ? { kind: 'check' } : { kind: 'run', st: j.current, good: j.capture?.verdict === 'good' }; }
     if (s.upload) return { kind: s.upload.active ? 'elsewhere' : 'lost' };
     const any = P.paths.mvs.some((st) => s.done[st]) || s.done.vggt;
     if (!s.meta?.video && !any) return { kind: 'novideo' };
-    if (s.new_video) return { kind: 'start' };
+    if (begun === P.current) return { kind: 'begin' };
+    if (s.new_video && !(s.tried && f)) return { kind: 'start' };
+    if (undecided(s.capture)) return { kind: s.capture.verdict };
     if (j?.paused) return { kind: 'ask', st: j.paused.stage };
     if (f) return { kind: f.status === 'cancelled' ? 'stopped' : 'failed', st: f.stage };
     if (!any) return { kind: 'start' };
     if (!remaining().length) return { kind: 'ready' };
-    const last = path().filter((st) => s.done[st] && !s.stale.includes(st)).pop();  // e.g. it asked, and the app was restarted
-    if (last && P.stageAdvice(last, true).tips.some((a) => a.plain || a.level === 'fix')) return { kind: 'ask', st: last };
+    const last = path().filter((st) => s.done[st] && !s.stale.includes(st)).pop();  // e.g. it asked, and the app was restarted; a capture check's verdict stands for the cameras' own warnings
+    if (last && !(s.capture && CHECK.includes(last)) && P.stageAdvice(last, true).tips.some((a) => a.plain || a.level === 'fix')) return { kind: 'ask', st: last };
     return { kind: s.done[path().at(-1)] ? 'old' : 'part' };
   }
   const big = (act, text, { kind = '', ico = '' } = {}) => `<button type="button" class="mp-big ${kind}" data-act="${act}">${ico ? icon(ico) : ''}${text}</button>`;
   const chips = (key, labels) => `<div class="mp-chips" role="group">${Object.entries(P.choices?.[key === 'subject' ? 'subjects' : 'coverage'] || {}).map(([k, v]) =>
     `<button type="button" data-key="${key}" data-choice="${k}" aria-pressed="${P.assist[key] === k}">${esc(labels[k] || v.label)}</button>`).join('')}</div>`;
   const questions = (lead = '') => `<h3>${lead}${lead ? 'what' : 'What'} did you film?</h3>${chips('subject', SUBJECT)}<h3>How did you film it?</h3>${chips('coverage', COVERAGE)}`;
-  function nowHtml({ kind, st }) {
+  function nowHtml({ kind, st, good }) {
     const w = P.scans.find((x) => x.name === P.current), pic = w?.preview != null ? `<img class="mp-pic" src="${esc(thumbUrl(w))}" alt="">` : '';
     const model = P.state?.layers && ['textured', 'clean', 'raw', 'custom'].some((k) => P.state.layers[k]);
     const see = model ? big('3d', 'See it in 3D', { ico: 'cube' }) : '';
@@ -491,8 +515,14 @@ export function phoneScan(P) {
           ${big('film', 'Use another video', { ico: 'video' })}${up ? big('discard', 'Discard the upload', { ico: 'trash' }) : ''}`;
       }
       case 'novideo': return `<h2>No video yet</h2>${P.state.upload_removed ? `<p>${esc(removedText(P.state.upload_removed))}</p>` : ''}<p class="muted">Film something, or choose a video from your phone.</p>${big('film', 'Add a video', { kind: 'main', ico: 'video' })}`;
-      case 'run': return `<h2 id="mpRunT">${esc(label(st))}</h2><p class="muted" id="mpRunD">${SAYS[st] || ''}</p><div class="mp-bar-line big" id="mpRunBar"><i></i></div><p class="muted" id="mpRunL"></p>`;
-      case 'start': return `<h2>Ready to start</h2><p class="muted">Your video is on the computer. It makes the model in ${all} steps, usually ${esc(P.timeFor(path()).replace('~', 'about '))}. You can lock your phone while it works.</p>
+      case 'begin': return '<h2>Checking your capture</h2><p class="muted">Your video is on the computer. It is starting…</p>';
+      case 'check': return `<h2>Checking your capture</h2><p class="muted">Stay near the object: you'll know in a few minutes whether to film it again.</p>
+        <div class="mp-box"><b id="mpRunT"></b><p class="muted" id="mpRunD"></p><div class="mp-bar-line big" id="mpRunBar"><i></i></div><span class="muted" id="mpRunL"></span></div>
+        <div class="mp-note-box ok">You can lock your phone now. Your computer does the rest.</div>
+        <details class="mp-fold" ${P.assist.subject && P.assist.coverage ? '' : 'open'}><summary>What you filmed</summary>${questions()}</details>`;
+      case 'gap': case 'again': return verdictHtml(P.state.capture, big);
+      case 'run': return `${good ? '<div class="mp-note-box ok"><b>Good capture.</b> Building the full model now. You can put your phone away.</div>' : ''}<h2 id="mpRunT">${esc(label(st))}</h2><p class="muted" id="mpRunD">${SAYS[st] || ''}</p><div class="mp-bar-line big" id="mpRunBar"><i></i></div><p class="muted" id="mpRunL"></p>${good && P.job.capture.cams?.length ? `<div class="mp-box">${ring(P.job.capture)}</div>` : ''}`;
+      case 'start': return `<h2>Ready to start</h2><p class="muted">Your video is on the computer. It makes the model in ${all} steps, usually ${esc(P.timeFor(path()).replace('~', 'about '))}. After the first three it tells you whether the video is good enough. You can lock your phone while it works.</p>
         ${big('go', 'Start', { kind: 'main' })}${questions()}`;
       case 'ask': return `<h2 class="warn">It needs your answer</h2><p>${esc(label(st))} finished, but something looks wrong. Choose how to go on.</p><div id="mpResult"></div>`;
       case 'failed': return `<h2 class="bad">${esc(label(st))} did not finish</h2><div id="mpResult"></div>${big('go', 'Try again', { kind: 'main' })}${big('step', 'Change its options')}${see}`;
@@ -510,14 +540,23 @@ export function phoneScan(P) {
   }
   function onNow(e) {
     const c = e.target.closest('[data-choice]');
-    if (c) return P.choose(c.dataset.key, P.assist[c.dataset.key] === c.dataset.choice ? null : c.dataset.choice);
+    if (c) { P.choose(c.dataset.key, P.assist[c.dataset.key] === c.dataset.choice ? null : c.dataset.choice); return void tell(); }
     const act = e.target.closest('[data-act]')?.dataset.act;
     if (!act) return;
     const now = needs();
     if (act === 'go') {
       e.target.closest('button').disabled = true;
       P.runStages(remaining()).catch((err) => { nowKey = ''; changed(); $('runErr').textContent = err.message; });
-    } else if (act === 'again') send({ name: upload.name, file: upload.file, fresh: false, replace: upload.replace });
+    } else if (act === 'build') {
+      e.target.closest('button').disabled = true;
+      P.runStages(P.paths.mvs.slice(CHECK.length)).catch((err) => { nowKey = ''; changed(); $('runErr').textContent = err.message; });
+    } else if (act === 'turned') {  // the cameras again, placed by the object alone; then the verdict again
+      if (P.assist.coverage !== 'turntable') P.choose('coverage', 'turntable');
+      e.target.closest('button').disabled = true;
+      P.runStages(P.paths.mvs.slice(CHECK.indexOf('sfm'))).catch((err) => { nowKey = ''; changed(); $('runErr').textContent = err.message; });
+    } else if (act === 'refilm') filmAgain(P.scans.find((w) => w.name === P.current) || { name: P.current, video: true });
+    else if (act === 'photos') P.showTab('photos');
+    else if (act === 'again') send({ name: upload.name, file: upload.file, fresh: false, replace: upload.replace });
     else if (act === 'finish') finishUpload(P.current, P.state.upload).then(() => reread(P.current)).catch((err) => sheet({ title: 'Not yet', text: esc(err.message), close: 'OK' }));
     else if (act === 'discard') askDiscard({ name: P.current, upload: P.state.upload });
     else if (act === 'film') { if (upload?.state === 'failed') upload = null; newScan(P.current); }
@@ -544,8 +583,9 @@ export function phoneScan(P) {
   function changed() {
     if (!phone.on || screen !== 'scan' || !P.current) return;
     const now = needs(), s = P.state;
+    if (['check', 'gap', 'again'].includes(now.kind) && $('mpProgress').dataset.now !== now.kind) $('mpProgress').scrollTop = 0;  // its news is at the top
     $('mpProgress').dataset.now = now.kind;  // for phone.css and the browser tests
-    const key = JSON.stringify([P.current, now, s?.version, s?.done, s?.stale, s?.orientation, P.assist.subject, P.assist.coverage, P.assist.placed, P.assist.advice, !!P.choices, upload?.error, s?.upload, s?.upload_removed, s?.meta?.video, P.failure?.log, P.scans.find((w) => w.name === P.current)?.preview]);
+    const key = JSON.stringify([P.current, now, s?.version, s?.done, s?.stale, s?.orientation, P.assist.subject, P.assist.coverage, P.assist.placed, P.assist.advice, !!P.choices, upload?.error, s?.upload, s?.upload_removed, s?.meta?.video, P.failure?.log, s?.capture?.made, P.scans.find((w) => w.name === P.current)?.preview]);
     if (key !== nowKey) {
       nowKey = key;
       $('mpNow').innerHTML = nowHtml(now);
@@ -565,7 +605,7 @@ export function phoneScan(P) {
     const p = path(), f = within(P.tracks[j.current]), bar = $('mpRunBar');
     $('mpRunT').textContent = label(j.current); $('mpRunD').textContent = SAYS[j.current] || '';
     bar.classList.toggle('indet', f == null); bar.firstElementChild.style.width = f == null ? '' : 100 * f + '%';
-    $('mpRunL').textContent = `Step ${p.indexOf(j.current) + 1} of ${p.length}${timeLeft()}`;
+    $('mpRunL').textContent = `Step ${p.indexOf(j.current) + 1} of ${j.checking ? CHECK.length : p.length}${timeLeft()}`;
   }
 
   // All steps: a row per page of the Run tab; the one unfolded holds that page.

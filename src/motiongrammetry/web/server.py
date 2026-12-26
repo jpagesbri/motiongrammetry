@@ -20,6 +20,11 @@ Preview data is served in the raw SfM frame together with one 4x4 "scene" transf
   POST /api/workspaces/<ws>/run             {"stages": [...], "options": {...}, "pause_on": [codes]}
                                             (pause_on: stop after a stage that ends with one of these
                                             warnings, the next stages skipped: status "paused")
+                                            "check": {"subject", "coverage"} (advice.py's keys, or null) judges the
+                                            capture once the cameras are placed (capture.py): a good one goes on by
+                                            itself, the others stop there, status "paused", until you choose
+  POST /api/workspaces/<ws>/answers         {"options", "check"}: what was filmed and how, said while its video is
+                                            still arriving or its capture is being checked: used from there on
   POST /api/workspaces/<ws>/cancel
   GET  /api/workspaces/<ws>/job?since=N     status + new log lines
   GET  /api/workspaces/<ws>/scene           transform, extent, cameras
@@ -100,7 +105,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import numpy as np
 
-from .. import exports
+from .. import capture, exports
 from ..diagnostics import EXIT_CANCELLED, EXIT_GATE, EXIT_PREFLIGHT
 from ..workspace import RAW_MESH, STAGES, UPSTREAM, Workspace
 from .uploads import PART, RECORD, UPLOAD_RESERVE, Refused, Uploads, remove_tree  # noqa: F401
@@ -113,7 +118,8 @@ NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 # What a duplicate copies per stage. Frames and masks always; the reconstruction on request.
 STAGE_DIRS = {"frames": ["frames"], "mask": ["masks"], "sfm": ["colmap", "dense"], "mvs": ["mvs"], "vggt": ["vggt"]}
 LAYOUT_PREVIOUS = ".layout-previous"  # in mesh/custom/: the texture layout the last rebuild replaced
-UI_FILES = {"meta.json", "last_run.log", "preview.jpg", "cache", "exports", "layout-preview", PART, RECORD}  # .ui/'s own names
+CAPTURE = "capture.json"              # in .ui/: the capture check's verdict (App.capture)
+UI_FILES = {"meta.json", "last_run.log", "preview.jpg", "cache", "exports", "layout-preview", CAPTURE, PART, RECORD}  # .ui/'s own names
 
 # Progress patterns found in stage output (mg logging, COLMAP glog, OpenMVS).
 PROGRESS = [
@@ -212,8 +218,12 @@ class Job:
     """One pipeline run on one workspace: stages executed in order as subprocesses."""
 
     def __init__(self, ws: Workspace, stages: list[str], options: dict, video: str | None,
-                 pause_on: list[str] | None = None):
+                 pause_on: list[str] | None = None, check: dict | None = None):
         self.ws = ws
+        # The capture check: what was filmed and how, or None for a run without it. Its verdict decides here,
+        # not in a page, whether the run goes on, so the phone can be locked or away.
+        self.check = check
+        self.capture: dict | None = None
         # Warning codes that stop the run after their stage, so the user can choose what to do
         # (the assisted run passes sfm's camera-path warnings): status "paused", the rest skipped.
         self.pause_on = set(pause_on or [])
@@ -289,6 +299,8 @@ class Job:
             last = next((h for h in reversed(self.ws.history()) if h["stage"] == stage), {})
             st["log"] = last.get("log")
             st["diagnostics"] = last.get("diagnostics") or []
+            if self.check is not None and not self.capture and not self.cancelled and rc in (0, EXIT_GATE):
+                self._judge(stage)
             status = {0: "done", EXIT_GATE: "gate-failed", EXIT_PREFLIGHT: "preflight-failed",
                       EXIT_CANCELLED: "cancelled"}.get(rc, "failed")
             if status == "done" and any(d["level"] == "warning" for d in st["diagnostics"]):
@@ -305,18 +317,32 @@ class Job:
                 self.current = None
                 return
             st["progress"] = 1.0
-            codes = [d["code"] for d in st["diagnostics"] if d["level"] == "warning" and d.get("code") in self.pause_on]
+            if self.capture and self.capture["verdict"] != "good" and i + 1 < len(self.stages) and not self.cancelled:
+                return self._pause(stage, [self.capture["reason"]], self.stages[i + 1:])
+            codes = [] if self.capture else [d["code"] for d in st["diagnostics"] if d["level"] == "warning" and d.get("code") in self.pause_on]
             if status == "warning" and codes and i + 1 < len(self.stages) and not self.cancelled:
-                rest = self.stages[i + 1:]
-                for r in rest:
-                    self.info[r]["status"] = "skipped"
-                self.paused = {"stage": stage, "codes": codes, "skipped": rest}
-                self._emit(f"=== paused after {stage} ({', '.join(codes)}): {', '.join(rest)} not run, waiting for your choice")
-                self.status = "paused"
-                self.current = None
-                return
+                return self._pause(stage, codes, self.stages[i + 1:])
         self.current = None
         self.status = "cancelled" if self.cancelled else "done"
+
+    def _pause(self, stage: str, codes: list[str], rest: list[str]) -> None:
+        for r in rest:
+            self.info[r]["status"] = "skipped"
+        self.paused = {"stage": stage, "codes": codes, "skipped": rest}
+        self._emit(f"=== paused after {stage} ({', '.join(codes)}): {', '.join(rest)} not run, waiting for your choice")
+        self.status = "paused"
+        self.current = None
+
+    def _judge(self, stage: str) -> None:
+        """The capture's verdict, once it can be known: after SfM, or when an earlier end already says it."""
+        try:
+            self.capture = capture.judge(self.ws, stage, self.check)
+            if self.capture:
+                save_capture(self.ws, self.capture)
+                self._emit(f"=== capture check: {self.capture['verdict']} ({self.capture['reason']}): {self.capture['title']}")
+        except Exception as e:  # never the end of a run: a wrong "good" only costs processing
+            log.exception("the capture check failed")
+            self._emit(f"=== capture check: failed ({type(e).__name__}: {e}), going on")
 
     def cancel(self) -> None:
         self.cancelled = True
@@ -350,10 +376,16 @@ class Job:
 
         threading.Thread(target=escalate, daemon=True).start()
 
+    @property
+    def checking(self) -> bool:
+        """On its way to the capture check's verdict."""
+        return self.status == "running" and self.check is not None and not self.capture and self.current in ("frames", "mask", "sfm")
+
     def snapshot(self, since: int) -> dict:
         with self.lock:
             return {"status": self.status, "current": self.current, "stages": self.info,
-                    "failure": self.failure, "paused": self.paused, "log": self.lines[since:], "next": len(self.lines)}
+                    "failure": self.failure, "paused": self.paused,
+                    "checking": self.checking, "capture": self.capture, "log": self.lines[since:], "next": len(self.lines)}
 
 
 def _clock() -> float:
@@ -387,6 +419,13 @@ def _persist_log(job: Job) -> None:
     ui.mkdir(exist_ok=True)
     with job.lock:
         (ui / "last_run.log").write_text("\n".join(job.lines))
+
+
+def save_capture(ws: Workspace, verdict: dict) -> None:
+    p = ws.folder(".ui") / CAPTURE
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(verdict))
+    tmp.replace(p)
 
 
 class App:
@@ -439,6 +478,8 @@ class App:
                     job = self.job(ws)
                     out.append({"name": d.name, "video": self.meta(ws).get("video"),
                                 "stages": self.stage_status(ws), "job": job.status if job else None,
+                                "checking": bool(job and job.checking),
+                                "capture": self._capture_card(ws),
                                 **self._summary(ws)})
                 except FileNotFoundError:
                     if d.is_dir():
@@ -464,6 +505,7 @@ class App:
             "last_stage": hist[-1]["stage"] if hist else None,
             "stale": self.stale(ws),
             "new_video": self.new_video(ws),
+            "tried": self.tried(ws, hist),
             "video_size": own.stat().st_size if own else None,  # an uploaded one, stored in the scan
             **self._upload_state(ws),
         }
@@ -476,6 +518,26 @@ class App:
         """The uploaded video is newer than the keyframes: it replaced the one they were made from."""
         made, video = ws.output_mtime("frames"), self._video_in(self.meta(ws).get("video"), ws)
         return bool(made and video and video.is_file() and video.stat().st_mtime > made + 1.0)
+
+    def tried(self, ws: Workspace, hist: list[dict]) -> bool:
+        """The last run is newer than the video: a failure is this video's, not that of the one it replaced."""
+        video = self._video_in(self.meta(ws).get("video"), ws)
+        return bool(hist and video and video.is_file() and hist[-1].get("started", 0) >= video.stat().st_mtime)
+
+    def capture(self, ws: Workspace) -> dict | None:
+        """The capture check's verdict, as long as it is about the video and the cameras the scan has now.
+        ``choice``: "build" once you went on past it."""
+        try:
+            verdict = json.loads((ws.root / ".ui" / CAPTURE).read_text())
+        except (OSError, ValueError):
+            return None
+        since = verdict.get("made", 0)
+        again = any(h["stage"] in ("frames", "mask", "sfm") and h.get("started", 0) > since for h in ws.history())
+        return None if again or self.new_video(ws) else verdict
+
+    def _capture_card(self, ws: Workspace) -> dict | None:
+        c = self.capture(ws)
+        return {k: c.get(k) for k in ("verdict", "card", "choice")} if c else None
 
     def stage_status(self, ws: Workspace) -> dict[str, bool]:
         return {
@@ -516,6 +578,7 @@ class App:
             "layers_outdated": self.layers_outdated(ws),  # layer -> why it is outdated (no key: up to date)
             "stale": self.stale(ws),
             "new_video": self.new_video(ws),  # another video was uploaded since the keyframes were made
+            "tried": self.tried(ws, ws.history()),
             **self._upload_state(ws),
             "upstream": ws.upstream(),  # UPSTREAM, with SfM's inputs as it ran here (masks with mask_sfm)
             "disk": self.disk(ws),
@@ -532,6 +595,7 @@ class App:
             "scan_edge": self.scan_edge(ws),
             "preview_stale": self.preview_stale(ws),
             "orientation": self.orientation(ws),
+            "capture": self.capture(ws),
             "version": self._version(ws),
         }
 
@@ -818,7 +882,42 @@ class App:
     def _raw_mesh(ws: Workspace) -> Path | None:
         return ws.raw_mesh()  # the one clean uses, so the raw and clean layers match
 
-    def run(self, ws: Workspace, stages: list[str], options: dict, pause_on: list[str] | None = None) -> Job:
+    @staticmethod
+    def _run_asked(options, check) -> None:
+        """Raises on options or answers (a run's ``check``) that no run could use."""
+        from ..advice import COVERAGE, SUBJECTS
+        from ..options import resolve
+
+        if not isinstance(options, dict):
+            raise ValueError("options must be an object")
+        resolve({k: v for k, v in options.items() if k != "preset"}, options.get("preset"))  # raises on bad input
+        if check is not None and not (isinstance(check, dict) and check.get("subject") in (None, *SUBJECTS)
+                                      and check.get("coverage") in (None, *COVERAGE)):
+            raise ValueError("check must say the subject and the coverage, as /api/assist lists them, or null")
+
+    def answers(self, ws: Workspace, options: dict, check: dict) -> dict:
+        """What was filmed and how, said (or changed) after the video was sent off: for the run that starts when it
+        has arrived, or for the steps that a run with a capture check has not started yet."""
+        self._run_asked(options, check or {})
+        with self.video_lock:
+            job = self.jobs.get(ws.root.name)
+            if self.uploads.answered(ws, options, check or {}):
+                return {"used": "upload"}
+            if job and job.status == "running" and job.check is not None:
+                job.options, job.check = options, check or {}
+                return {"used": "run"}
+        return {"used": None}
+
+    def run_uploaded(self, ws: Workspace, then: dict | None) -> None:
+        """The run a page asked for when it sent the video: started here, so nothing has to be awake for it."""
+        if then:
+            try:
+                self.run(ws, then["stages"], then["options"], check=then["check"])
+            except Exception as e:  # the video is there all the same: the page offers Start
+                log.warning("scan %s: its run could not start after the upload: %s", ws.root.name, e)
+
+    def run(self, ws: Workspace, stages: list[str], options: dict, pause_on: list[str] | None = None,
+            check: dict | None = None) -> Job:
         name = ws.root.name
         bad = [s for s in stages if s not in STAGES]
         if bad or not stages:
@@ -828,9 +927,7 @@ class App:
         if "frames" in stages and not (video and Path(video).exists()):
             raise ValueError("this scan's video was removed: film again or upload one to make keyframes from it"
                              if self.meta(ws).get("video_removed") and not video else "this scan has no video yet")
-        from ..options import resolve
-
-        resolve({k: v for k, v in options.items() if k != "preset"}, options.get("preset"))  # raises on bad input
+        self._run_asked(options, check)
         if not isinstance(pause_on or [], list) or not all(isinstance(c, str) for c in pause_on or []):
             raise ValueError("pause_on must be a list of warning codes")
         with self.video_lock:  # a video is not removed or replaced between the look at it and the run
@@ -838,7 +935,10 @@ class App:
                 raise RuntimeError("a run is already in progress for this scan")
             if "frames" in stages and self.meta(ws).get("video") != video:
                 raise RuntimeError("the scan's video changed just now: try again")
-            self.jobs[name] = Job(ws, stages, options, video, pause_on)
+            verdict = self.capture(ws)
+            if verdict and verdict["verdict"] != "good" and not verdict.get("choice") and not {"frames", "mask", "sfm"} & set(stages):
+                save_capture(ws, {**verdict, "choice": "build"})  # you saw it and go on
+            self.jobs[name] = Job(ws, stages, options, video, pause_on, check)
             return self.jobs[name]
 
     def check(self, ws: Workspace, stages: list[str], options: dict) -> dict:
@@ -1722,8 +1822,11 @@ def make_handler(app: App, allow_hosts=()):
                     return self._json(app.set_orientation(ws, self._body().get("transform")))
                 if parts[3] == "run":
                     body = self._body()
-                    job = app.run(ws, body.get("stages", []), body.get("options", {}), body.get("pause_on"))
+                    job = app.run(ws, body.get("stages", []), body.get("options", {}), body.get("pause_on"), body.get("check"))
                     return self._json(job.snapshot(0))
+                if parts[3] == "answers":
+                    body = self._body()
+                    return self._json(app.answers(ws, body.get("options", {}), body.get("check")))
                 if parts[3] == "check":
                     body = self._body()
                     return self._json(app.check(ws, body.get("stages") or STAGES, body.get("options", {})))
