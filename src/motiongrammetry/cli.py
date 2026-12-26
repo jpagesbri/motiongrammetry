@@ -253,6 +253,33 @@ def cmd_export(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_shapes(a: argparse.Namespace) -> int:
+    from . import shapes
+    from .scale import made_before_cameras, mm_per_unit
+
+    try:
+        ws = Workspace(a.work, create=False)
+    except FileNotFoundError:
+        raise SystemExit(f"mg shapes: no scan in {a.work}") from None
+    said = [-1.0]
+
+    def progress(share: float, what: str) -> None:
+        if share >= said[0] + 0.02:  # a run takes seconds: a line every 2%
+            said[0] = share
+            log.info("%s (%.0f%%)", what, 100 * share)
+
+    d = shapes.detect(ws, a.tolerance, progress)
+    if a.quiet:
+        return 0
+    if a.json:
+        print(json.dumps(d))
+        return 0
+    behind = made_before_cameras(ws, ws.root / d["mesh"]["file"])
+    print(f"Shapes of the {d['mesh']['kind']} mesh, within {d['tolerance']:g}% of the object's size ({d['seconds']:.0f} s)\n")
+    print(shapes.report(d, None if behind else mm_per_unit(ws)))
+    return 0
+
+
 EXPORT_OUT_RULES = """\
 --out, a file or a folder:
   DIR/ (ends in /)      a folder, made with any missing parents; the file goes inside
@@ -422,6 +449,18 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--print-shell-side", choices=["inward", "outward", "both"])
     sp.add_argument("--print-base", type=float, help="share of the height flattened at the bottom (0-0.2)")
     sp.set_defaults(fn=cmd_export)
+
+    sp = sub.add_parser("shapes", help="find a scan's flat faces, cylinders and spheres, and measure them (the web UI's Find shapes)",
+                        description="Finds the flat faces, cylinders and spheres of a scan's mesh (your edits, when there are any, else "
+                        "the clean mesh) and measures them: in mm when the scan has a real size, else relative to its own size. The mesh "
+                        "is only read; the result is kept in WORK/shapes/ and shown in the web UI.")
+    sp.add_argument("work")
+    sp.add_argument("--tolerance", type=float, metavar="PCT", help="how far from a shape its surface may be, in %% of the object's size "
+                    "(default 0.4): less for a very smooth scan, more for a rough one")
+    out = sp.add_mutually_exclusive_group()
+    out.add_argument("--json", action="store_true", help="print the result as JSON (lengths in the reconstruction's units)")
+    out.add_argument("--quiet", action="store_true", help="print no result, only the progress")
+    sp.set_defaults(fn=cmd_shapes)
 
     sp = sub.add_parser("ui", help="local web UI: run stages, follow progress, preview results in 3D")
     sp.add_argument("--root", default="workspaces", help="folder holding one sub-folder per workspace")
