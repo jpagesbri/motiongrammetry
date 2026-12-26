@@ -77,6 +77,8 @@ def test_the_gap_says_which_side_and_why():
     assert v["text"].startswith("The object was out of the picture while you passed the far side.") and v["title"] == "A side is missing"
     v = capture.decide(measured(np.r_[np.linspace(0, 130, 75), np.linspace(230, 355, 75)]), AROUND)
     assert v["text"].startswith("There are no usable pictures of the far side")
+    v = capture.decide(measured(np.r_[np.linspace(0, 130, 50), np.linspace(130, 0, 25), np.linspace(355, 230, 75)]), AROUND)
+    assert v["text"].startswith("The pictures don't go all the way around: the far side was not filmed.")
     v = capture.decide(measured(arc(140)), None)
     assert v["title"] == "Only one side was filmed" and v["text"].endswith("If you meant to film only a part, build it.")
 
