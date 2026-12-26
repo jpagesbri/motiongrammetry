@@ -9,7 +9,7 @@
 // that holds it carries the label).
 
 const NAMES = ['eye', 'help-circle', 'clock-exclamation', 'player-skip-back', 'player-track-prev', 'player-play', 'player-pause',
-  'player-track-next', 'player-skip-forward', 'rotate-3d'];
+  'player-track-next', 'player-skip-forward', 'rotate-3d', 'ruler-measure'];
 
 const svgs = {};
 
