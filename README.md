@@ -97,6 +97,48 @@ defaults) and [docs/web-ui.md](docs/web-ui.md) (the interface, feature by featur
   </tr>
 </table>
 
+## On your phone
+
+The app has a **mobile version**: the same address opened on a phone shows pages made for a small
+touch screen. There is nothing separate to install or keep in step. The phone is the camera and the
+remote control, and your computer does all the work.
+
+<table>
+  <tr>
+    <td width="25%"><img src="docs/images/phone-scans.jpg" alt="The list of scans on a phone, each with its picture and state"><br>
+      <sub>Your scans, the same ones as on the computer.</sub></td>
+    <td width="25%"><img src="docs/images/phone-new-scan.jpg" alt="The New scan page: three filming tips, Film it now and Choose a video"><br>
+      <sub>A new scan: film it now, or choose a video.</sub></td>
+    <td width="25%"><img src="docs/images/phone-3d.jpg" alt="The textured model of a potted plant on a phone"><br>
+      <sub>The finished model, turned with a finger.</sub></td>
+    <td width="25%"><img src="docs/images/phone-photos.jpg" alt="The keyframes of a scan on a phone, with Photo, Subject and Mask"><br>
+      <sub>The pictures it was made from, and their masks.</sub></td>
+  </tr>
+</table>
+
+How the two work together:
+
+```
+phone                                         your computer
+film or choose a video ──── upload ────────►  stores it in the scan's folder
+                                              checks the capture, then runs the steps
+progress, verdict, 3D model ◄── same app ───  keeps the scans, the models and the settings
+```
+
+- **One app, one set of scans.** What you start on the phone is there on the computer, and the other
+  way round.
+- **Uploads survive a bad connection.** They go on where they stopped. Once the video has arrived you
+  can lock the phone or close the page.
+- **You know while you are still by the object.** Once the cameras are placed, the app says whether the
+  capture is good, a side is missing, or it's better to film again. A good one goes on to the full model by itself.
+- **It can sit on the home screen.** Add it from the browser's menu and it opens full screen, like
+  an app.
+- **Fine work stays on the computer.** Sculpting and painting need the bigger screen.
+
+The phone reaches the computer over a private network between your own devices, such as
+[Tailscale](https://tailscale.com). The app has no login, so never give it a public address. How to
+set it up: [Use it from your phone](docs/install.md#use-it-from-your-phone).
+
 ## Setup
 
 You need [Docker](https://docs.docker.com/engine/install/) (on Windows: Docker Desktop with WSL2,
