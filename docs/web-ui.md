@@ -108,8 +108,8 @@ mg ui --allow-host my-pc.example.ts.net   # also opened as that name (repeatable
   - On Edit, with edits not saved yet, the window says at the top that the export is made from the
     saved files only and leaves out what changed since the last save. It never exports the editor's
     unsaved state.
-  - A page tells it what it can do through `exportHooks({ unsaved, orient, run })`: Edit gives
-    `unsaved` (sculpt edits, paint); Scan gives `orient` (fix the orientation in the Preview) and `run`. Without `orient`, "fix the
+  - A page tells it what it can do through `exportHooks({ unsaved, orient, size, run })`: Edit gives
+    `unsaved` (sculpt edits, paint); Scan gives `orient` (fix the orientation in the Preview), `size` (set its real size there; else a link to `/?open=size#scan`) and `run`. Without `orient`, "fix the
     orientation…" links to the Scan page (`/?open=orient#scan`).
   - The 3D preview loads three.js, its loaders, `projection.js` (the Persp / Ortho switch, shared
     with the Scan preview and the editor), `navigation.js` (the mouse and keys, shared too) and the
@@ -311,7 +311,7 @@ mg ui --allow-host my-pc.example.ts.net   # also opened as that name (repeatable
   auto, which way the shell grows and how thick, minimum wall, stand, flat base), raw mesh (PLY,
   OBJ, GLB), dense point cloud (PLY) and cameras (the COLMAP model). From the pipeline or the
   custom version (raw mesh, cloud and cameras only from the pipeline), with orientation and a
-  real-world height shared by everything (GLB in metres, the others in millimetres; the cameras
+  the scan's real size, or a typed height, shared by everything (GLB in metres, the others in millimetres; the cameras
   stay in the reconstruction's frame). One content is one file, several are one zip with a folder
   each. Shows each built file in 3D and, for prints, the report. Choices are remembered.
 - **Edit** (`/edit`): sculpt the clean mesh (draw, dig, inflate, deflate, smooth,
@@ -369,6 +369,18 @@ mg ui --allow-host my-pc.example.ts.net   # also opened as that name (repeatable
   against: re-running SfM makes it lapse). `workspace_alignment(up="auto")` returns it, so every
   export uses it; exports made with an older one are outdated and made again when asked. Meshes
   stay in the SfM frame; nothing re-runs.
+- **Real size** (Preview → the size line in the Layers box; on a phone, beside **Which way is up**): two points clicked on the model
+  and the length between them. `POST /scale` saves `scale.json` (`scale.py`: the points in the SfM frame, the length, `mm_per_unit` and
+  the SfM model it was set against, so re-running SfM makes it lapse, like the orientation). The line shows the
+  width × height × depth, as placed, of the top edited, textured or clean model shown; the panel measures between any two points. The
+  meshes stay in the SfM frame.
+  - Exports use it unless a height is typed: GLB in metres, the others in millimetres; the COLMAP cameras stay in the
+    reconstruction's frame. A 3D print is then true to size: nothing is stretched to a height, so the flattened base is missing from it
+    and a stand adds to it. `print_height`, the scan's own option, only counts while no real size is set.
+  - `mm_per_unit` is in an export's settings only when used, so files made without a real size stay ready.
+  - A mesh made before the current cameras is in the earlier frame, at another scale (`made_before_cameras`): it can't be used to set the
+    size, and its exports are not scaled and say so.
+  - One panel at a time with the orientation tools; an orientation not saved yet keeps its panel open.
 - **3D preview** (three.js): camera frusta, sparse points, dense cloud, raw / clean / textured
   mesh, all in one Y-up frame. The **Layers** box (top left, one fixed width whatever is open or
   ticked: long lines wrap inside it) holds, under the layer rows, a

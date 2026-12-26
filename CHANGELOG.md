@@ -10,6 +10,11 @@ the image with that version, and the About page and `mg --version` show it.
 
 ## Unreleased
 
+- **A scan can have its real size** (#87). In the Preview, click the new size line in the Layers box, then two points on the
+  model, and type the distance between them. The line then shows the model's size in mm or m, two clicks measure any distance, and every
+  export is at the real size, 3D prints included (GLB in metres, the others in millimetres; the COLMAP cameras are not scaled). A height typed
+  in Export, or `mg export --height`, still wins and the window says so. Re-running SfM outdates the size, and the app says so. On a phone it is
+  beside **Which way is up**.
 - **The app has a phone layout** (#71). On a narrow screen, or a phone held sideways, the same pages
   adapt; on a computer nothing changes. It opens on your scans, each with a line on how it is going, or
   what it needs from you. **New scan** films with the phone's camera or takes a video, shows how much is

@@ -331,6 +331,16 @@ or free <b>Rotate</b> / <b>Move</b> handles. <b>Centre</b> and <b>Drop to floor<
 export uses it; files exported before are marked outdated in the Export window and made again when you ask.
 <b>Reset to automatic</b> forgets it. Nothing is re-run and the meshes are not changed. If you
 re-run sfm, the cameras change and your orientation no longer applies: set it again.</p>
+<h3 id="size">Real size</h3>
+<p>A scan has no scale of its own: its proportions are right, but the photos can't tell a toy car from a real one. Give it its size with
+one length you know. In the <b>Layers</b> box, click the line that says <b>No real size set</b>, click two points on the model, type the
+real distance between them (mm, cm, m or inches) and press <b>Set size</b>. Choose points <b>as far apart as you can</b>: a small slip
+in a click matters less. From then on the line shows the model's width × height × depth, as it is placed, and every export has the
+real size: GLB in metres, the others in millimetres. The cameras (COLMAP) are never scaled.</p>
+<p>The same panel <b>measures</b>: once the size is set, click any two points to read the distance between them. If one you know
+comes out wrong, type its real length and press <b>Change size</b>. <b>Remove</b> forgets the size. Nothing is re-run and the meshes
+are not changed. <kbd>Esc</kbd> drops the points you just picked, then closes the panel. If you re-run sfm, the scan's scale changes:
+the line says the size is outdated and exports stop using it until you set it again. A duplicated scan starts without one.</p>
 <h3 id="frames">Preview: frames and masks</h3>
 <figure><img src="/help/frames.jpg" alt="The frame viewer" loading="lazy">
   <figcaption>A keyframe with its mask: the background veiled, the subject tinted. The bar at the bottom is the subject's
@@ -380,15 +390,17 @@ cameras exist only in the pipeline's. Contents a scan does not have yet say whic
 <h3 id="export">Export…</h3>
 <figure><img src="/help/export.jpg" alt="The Export window" loading="lazy">
   <figcaption>The contents to take out, each in its format, the orientation, the size and, for prints, how the solid is made. The result is shown in 3D with its report.</figcaption></figure>
-<p>Everything exported together is placed the same way, so the pieces line up. A height sets the clean model's real size
-(GLB in metres, the others in millimetres; a scan has no scale of its own), and everything else is scaled with it.
+<p>Everything exported together is placed the same way, so the pieces line up. With a <a href="#size">real size</a> set, everything comes out at that size
+(GLB in metres, the others in millimetres). A <b>Height</b> typed here is used instead, for the clean model, and everything else is scaled
+with it; the window says so when it replaces your real size. With neither, the files keep the scan's own arbitrary scale.
 <b>Up</b> is your saved orientation when you set one (see <a href="#orient">Orientation</a>), else automatic; the other
 choices are for one-off files. The cameras stay in the reconstruction's frame, as COLMAP tools expect. The 3D view shows
 each file (pick one at the top left when there are several); a dense cloud of hundreds of MB is only downloaded. Your
 choices are remembered.</p>
 <h3 id="printing">3D printing</h3>
 <p>A scan is a surface, often with holes and pieces; a printer needs one closed solid that stands. The print file is rebuilt
-on a ~0.3 mm grid, which removes self-intersections and thickens walls thinner than the <b>minimum wall</b>.</p>
+on a ~0.3 mm grid, which removes self-intersections and thickens walls thinner than the <b>minimum wall</b>. It is printed at the
+scan's <a href="#size">real size</a> when you set one, else 100 mm high (<code>print_height</code>); type a <b>Height</b> for another size.</p>
 <table>
   <tr><th>Setting</th><th>Meaning</th></tr>
   <tr><td>Print as <b>solid</b></td><td>Openings are closed with smooth lids: a full object. Good when you filmed all around.</td></tr>
@@ -396,11 +408,11 @@ on a ~0.3 mm grid, which removes self-intersections and thickens walls thinner t
   <tr><td>Print as <b>auto</b></td><td>Shell when lids would invent more than a third of the surface, otherwise solid.</td></tr>
   <tr><td>Shell grows <b>inward</b></td><td>The scanned surface stays exactly where it was measured; material is added behind it. Outward or both ways soften the detail.</td></tr>
   <tr><td>Stand</td><td>A thin disc is added under the model when it would topple over.</td></tr>
-  <tr><td>Flat base</td><td>The bottom share of the height is flattened so a solid stands without wobbling.</td></tr>
+  <tr><td>Flat base</td><td>The bottom share of the height is flattened so a solid stands without wobbling. At the real size, that much is missing from the height.</td></tr>
 </table>
 <p>Whatever could still go wrong (invented share, stand, thin walls, separate pieces, overhangs needing supports) is listed
 with the exported print and, under the 3D print row of the Export window, as the <b>print check</b> of the last print
-exported from the version in <b>From</b> (marked outdated once the mesh or the orientation changes), each with the option that changes it. A scan's print settings
+exported from the version in <b>From</b> (marked outdated once the mesh, the orientation or the real size changes), each with the option that changes it. A scan's print settings
 (<code>print_height</code>, <code>print_mode</code>, …, set by the assisted run from what you filmed) are where the Export
 window starts.</p>
 
