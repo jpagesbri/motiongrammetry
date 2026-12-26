@@ -27,7 +27,9 @@ export function ring(v) {
 export function verdictHtml(v, big) {
   const again = v.verdict === 'again';
   return `<h2 class="${again ? 'bad' : 'warn'}">${esc(v.title)}</h2><p>${esc(v.text)}</p>${v.cams?.length ? `<div class="mp-box">${ring(v)}</div>` : ''}
-    ${v.tip ? `<div class="mp-note-box">${esc(v.tip)}</div>` : ''}${big('refilm', 'Film again', { kind: 'main', ico: 'video' })}
+    ${v.tip ? `<div class="mp-note-box">${esc(v.tip)}</div>` : ''}${v.reason === 'side'
+    ? big('fill', 'Film just this side', { kind: 'main', ico: 'video' }) + big('refilm', 'Film all of it again')
+    : big('refilm', 'Film again', { kind: 'main', ico: 'video' })}
     ${v.turned ? big('turned', 'The object turned, not me') : ''}
     ${again && v.pictures ? big('photos', 'Look at the pictures') : ''}${v.buildable ? big('build', 'Build it anyway') : ''}`;
 }

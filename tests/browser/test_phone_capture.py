@@ -149,7 +149,7 @@ def test_a_missing_side_waits_and_can_be_built_anyway(page, app):
     expect(page.locator("#mpNow")).to_contain_text("the left side was not filmed")
     expect(page.locator(".mp-ring path")).to_have_count(1)
     expect(page.locator(".mp-ring")).to_contain_text("missing")
-    expect(page.locator("#mpNow .mp-big")).to_have_text(["Film again", "Build it anyway"])
+    expect(page.locator("#mpNow .mp-big")).to_have_text(["Film just this side", "Film all of it again", "Build it anyway"])
     fits(page, "a side missing")
     page.locator("[data-act=build]").tap()
     expect(page.locator("#mpProgress")).to_have_attribute("data-now", "run")

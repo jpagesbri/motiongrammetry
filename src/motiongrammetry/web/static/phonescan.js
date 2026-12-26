@@ -12,11 +12,12 @@
 //   mobile.layers() / .photos()        what the 3D view / the frame viewer shows changed
 //
 // Screens are entries of the browser's history, so its Back button does what the back arrow does:
-// the list is /, a scan /#name, New scan /?screen=new (with #name: another video for that scan).
+// the list is /, a scan /#name, New scan /?screen=new (with #name: another video for that scan, in the place of
+// its own; /?screen=add#name: beside them).
 
 import { icon } from '/icons.js';
 import { phone, onPhone, phoneBar, sheet, pageItems, windowOpen, closeWindow, closeSheet } from '/phone.js';
-import { scanItems, thumbUrl, videoLocked, removeVideo, removeVideoText, discardText, forget } from '/scanchooser.js';
+import { scanItems, thumbUrl, videoLocked, removeVideo, removeVideoText, discardText, forget, waitingVideo, addLocked, aVideo, takeOut, takeOutText } from '/scanchooser.js';
 import { checkUpload, uploadVideo, uploadNewScan, finishUpload, discardUpload, stoppedText, sameVideo, keptUntil, isWhole, removedText,
   size as bytes } from '/upload.js';
 import { openExport } from '/export.js';
@@ -49,11 +50,18 @@ const TIPS = [  // the filming tips and their drawings
   ['<circle cx="32" cy="32" r="9" fill="var(--warn)"/><path d="M32 10v6M32 48v6M10 32h6M48 32h6M17 17l4 4M43 43l4 4M47 17l-4 4M21 43l-4 4" stroke="var(--warn)" stroke-width="3" stroke-linecap="round"/>',
     '<b>Even light, nothing moving.</b> Leave the object where it is.'],
 ];
+const ADD_TIPS = [  // the same for a video that fills a side
+  ['<circle cx="32" cy="32" r="8" fill="var(--accent)"/><path d="M12 24a22 22 0 0 0 10 28" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-dasharray="1 7"/><path d="M42 52a22 22 0 0 0 10-28" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-dasharray="1 7"/><path d="M10 34a22 22 0 0 0 44 0" fill="none" stroke="var(--warn)" stroke-width="3" stroke-linecap="round"/>',
+    '<b>Start and end where you already filmed,</b> and pass the missing side in between. That is how the two videos join.'],
+  ['<path d="M8 44h48M8 44l7-6M8 44l7 6M56 44l-7-6M56 44l-7 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><circle cx="14" cy="22" r="8" fill="var(--accent)"/><rect x="42" y="10" width="13" height="23" rx="3" fill="none" stroke="currentColor" stroke-width="3"/>',
+    '<b>Same distance, same light.</b> Walk slowly, without zoom.'],
+  TIPS[2]];
 const size = (b) => (b >= 1e9 ? [b / 1e9, 'GB'] : [b / 1e6, 'MB']);
 const sent = (a, b) => { const [n, u] = size(b), d = n < 10 ? 1 : 0, k = u === 'GB' ? 1e9 : 1e6; return `${(a / k).toFixed(d)} of ${n.toFixed(d)} ${u}`; };
 
 export function phoneScan(P) {
-  let screen = null, built = false, redo = null, upload = null, follow = 0, askedTab = null, undoing = false;
+  let screen = null, built = false, redo = null, adding = false,  // adding: the video for `redo` goes beside its others
+     upload = null, follow = 0, askedTab = null, undoing = false;
   let row = null, nowKey = '', stopping = null;   // the step unfolded in All steps; what mpNow shows; the run being stopped
   let begun = null, owed = 0;                     // a scan whose run starts with its upload's end; answers not told yet
   const watch = {};                               // the list's running scans: { since, tracks, state, job }
@@ -77,7 +85,7 @@ export function phoneScan(P) {
     add(app, `<main class="mp-screen" id="mpHome" hidden><div class="mp-scroll" id="mpCards"></div>
       <div class="mp-foot"><button type="button" class="mp-big main" id="mpNewBtn">${icon('plus')}New scan</button></div></main>`);
     add(app, `<main class="mp-screen" id="mpNew" hidden><div class="mp-scroll"><p id="mpRedo" hidden></p>
-      ${TIPS.map(([g, t]) => `<div class="mp-tip"><svg viewBox="0 0 64 64" aria-hidden="true">${g}</svg><span>${t}</span></div>`).join('')}
+      <div id="mpTips"></div>
       <div id="mpNameBox"><label for="mpName">Name</label><input type="text" id="mpName" maxlength="60" placeholder="my-bottle" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"></div>
       <div class="mp-note-box bad" id="mpNewErr" role="alert" hidden></div></div>
       <div class="mp-foot"><label class="mp-big main">${icon('video')}Film it now<input type="file" id="mpFilm" accept="video/*" capture="environment"></label>
@@ -147,9 +155,12 @@ export function phoneScan(P) {
       phoneBar({ title: 'motiongrammetry', back: null, menu: () => pageItems('scan', !!sending()) });
       cards(); watchList();
     } else if (s === 'new') {
-      phoneBar({ title: redo ? (hasVideo(redo) ? 'Film again' : 'Film it') : 'New scan', back, menu: () => pageItems('scan', !!sending()) });
+      const gap = adding && P.current === redo && P.state?.capture?.reason === 'side' && P.state.capture;
+      $('mpTips').innerHTML = (gap ? `<div class="mp-box">${ring(gap)}</div>` : '')
+        + (adding ? ADD_TIPS : TIPS).map(([g, t]) => `<div class="mp-tip"><svg viewBox="0 0 64 64" aria-hidden="true">${g}</svg><span>${t}</span></div>`).join('');
+      phoneBar({ title: adding ? (gap ? 'Film this side' : 'Add a video') : redo ? (hasVideo(redo) ? 'Film again' : 'Film it') : 'New scan', back, menu: () => pageItems('scan', !!sending()) });
       $('mpNameBox').hidden = !!redo; $('mpRedo').hidden = !redo;
-      if (redo) $('mpRedo').innerHTML = hasVideo(redo) ? `The new video replaces the one in <b>${esc(redo)}</b> when its upload is complete.` : `The video goes into <b>${esc(redo)}</b>.`;
+      if (redo) $('mpRedo').innerHTML = adding ? `The new video is added to <b>${esc(redo)}</b>. What you have stays as it is until the two join.` : hasVideo(redo) ? `The new video replaces the one in <b>${esc(redo)}</b> when its upload is complete.` : `The video goes into <b>${esc(redo)}</b>.`;
     } else { phoneBar({ title: P.current, back, menu: scanMenu }); tabs(); }
   }
   const back = () => (depth() ? history.back() : goHome());
@@ -176,15 +187,16 @@ export function phoneScan(P) {
       goHome(); sheet({ title: `Could not open ${name}`, text: esc(e.message) });
     }
   }
-  function newScan(name = null) {
-    redo = name; $('mpNewErr').hidden = true;
-    history.pushState({ mp: 1, n: depth() + 1 }, '', '/?screen=new' + (name ? '#' + enc(name) : ''));
+  function newScan(name = null, add = false) {
+    redo = name; adding = add; $('mpNewErr').hidden = true;
+    history.pushState({ mp: 1, n: depth() + 1 }, '', `/?screen=${add ? 'add' : 'new'}` + (name ? '#' + enc(name) : ''));
     show('new');
   }
   function route() {  // what the address says, after Back or Forward
     const name = decodeURIComponent(location.hash.slice(1)), tab = askedTab || history.state?.tab;
     askedTab = null;
-    if (new URLSearchParams(location.search).get('screen') === 'new') { redo = name || null; show('new'); }
+    const which = new URLSearchParams(location.search).get('screen');
+    if (which === 'new' || (which === 'add' && name)) { redo = name || null; adding = which === 'add'; show('new'); }
     else if (!name) showHome();
     else if (name === P.current) { show('scan'); if (tab) P.showTab(tab); }
     else open(name, { tab, move: false });
@@ -202,9 +214,9 @@ export function phoneScan(P) {
   /** The first screen: the scan in the address, or the list. `keep`: the address says which view to show. */
   async function boot(name, keep) {
     if (name && !P.scans.some((w) => w.name === name)) { history.replaceState(null, '', '/'); name = ''; }
-    const adding = new URLSearchParams(location.search).get('screen') === 'new';
-    enter(name || adding);
-    if (adding) { redo = name || null; if (name) await P.select(name); show('new'); return; }
+    const which = new URLSearchParams(location.search).get('screen'), filming = which === 'new' || (which === 'add' && !!name);
+    enter(name || filming);
+    if (filming) { redo = name || null; adding = which === 'add'; if (name) await P.select(name); show('new'); return; }
     if (!name) return showHome();
     await open(name, { tab: history.state?.tab || (keep ? P.tab : null), move: false });
   }
@@ -230,6 +242,8 @@ export function phoneScan(P) {
     }
     if (w.upload) return ['warn', `Upload stopped at ${Math.floor(100 * w.upload.offset / w.upload.size)}%`];
     if (upload?.name === w.name) return ['bad', 'The upload failed'];
+    const extra = waitingVideo(w);
+    if (extra) return ['warn', extra.state === 'apart' ? "Needs you: the new video doesn't join" : 'New video: not added yet'];
     if (w.new_video && !(w.tried && [...FAILED, 'cancelled'].includes(w.last_status))) return ['mute', 'New video: not started yet'];
     if (undecided(w.capture)) return [w.capture.verdict === 'gap' ? 'warn' : 'bad', `${w.capture.verdict === 'gap' ? 'Needs you' : 'Film again'}: ${w.capture.card}`];
     if (w.job === 'paused') return ['warn', 'Needs you: it stopped to ask something'];
@@ -293,8 +307,11 @@ export function phoneScan(P) {
         text: 'Sculpting and painting need a bigger screen. Open this scan on your computer to edit it.' }) },
       { label: w.video ? 'Film again' : 'Film it', icon: 'video', disabled: !!locked, note: locked, run: () => filmAgain(w) },
       { label: 'Duplicate', icon: 'copy', disabled: own.duplicate.disabled, note: own.duplicate.disabled ? 'After the first step' : '', run: own.duplicate.run },
+      ...(w.video || w.stages?.sfm ? [{ label: 'Add a video', icon: 'plus', disabled: !!(locked || addLocked(w)), run: () => newScan(w.name, true),
+        note: locked || (addLocked(w) && (w.upload ? 'After the upload' : 'After the first three steps')) || '' }] : []),
+      ...(w.videos?.length > 1 ? [{ label: 'Videos', icon: 'list-check', note: `${w.videos.length} in this scan`, run: () => askVideos(w) }] : []),
       ...(w.upload && !busy ? [{ label: 'Discard the upload', icon: 'trash', disabled: w.upload.active, note: w.upload.active ? 'It is arriving now' : stoppedText(w.upload), run: () => askDiscard(w) }] : []),
-      ...(w.video_size ? [{ label: 'Remove the video', icon: 'video', disabled: !!(locked || videoLocked(w)), run: () => askRemoveVideo(w),
+      ...(w.video_size ? [{ label: (w.videos || []).filter((v) => v.size && v.state === 'in').length > 1 ? 'Remove the videos' : 'Remove the video', icon: 'video', disabled: !!(locked || videoLocked(w)), run: () => askRemoveVideo(w),
         note: [bytes(w.video_size), locked || (videoLocked(w) && (w.upload ? 'After the upload' : 'After the first step'))].filter(Boolean).join(' · ') }] : []),
       { label: 'Delete', icon: 'trash', danger: true, disabled: !!locked, note: locked, run: own.delete.run },
       { label: 'Help on this screen', icon: 'help-circle', run: () => $('topHelp').click() },
@@ -303,10 +320,19 @@ export function phoneScan(P) {
   function filmAgain(w) {
     if (!w.video || w.upload) return newScan(w.name);
     sheet({ title: `Film ${w.name} again?`, close: 'Cancel',
-      text: 'The new video replaces the current one when its upload is complete. Until then, nothing changes.',
+      text: `The new video replaces ${w.videos?.length > 1 ? `the ${w.videos.length} there are` : 'the current one'} when its upload is complete. Until then, nothing changes.`,
       buttons: [{ label: 'Film again', kind: 'main', run: () => newScan(w.name) }] });
   }
 
+  function askVideos(w) {
+    const locked = w.job === 'running' || P.job?.status === 'running' || !!sending();
+    sheet({ title: 'Videos', close: 'Close', items: w.videos.map((v) => ({ label: v.name, note: aVideo(v), icon: 'video', disabled: v.number === 1 || locked, run: () => askTakeOut(w, v) })),
+      text: locked ? 'They can be changed when nothing is running.' : 'Tap one that you added to take it out.' });
+  }
+  function askTakeOut(w, v) {
+    sheet({ title: 'Take this video out?', text: takeOutText(v), close: 'Keep it', buttons: [{ label: 'Take it out', kind: 'danger',
+      run: () => takeOut(w.name, v.number).then(() => reread(w.name)).catch((e) => { sheet({ title: 'The video was not taken out', text: esc(e.message), close: 'OK' }); reread(w.name).catch(() => {}); }) }] });
+  }
   async function askRemoveVideo(w) {
     const failed = (e) => sheet({ title: 'The video was not removed', text: esc(e.message), close: 'OK' });
     let z; try { z = await P.api(`/api/workspaces/${enc(w.name)}/size`); } catch (e) { return failed(e); }
@@ -355,14 +381,14 @@ export function phoneScan(P) {
       name = base;
       for (let i = 2; taken.has(name); i++) name = `${base}-${i}`;
     }
-    send({ name, file, fresh: !redo, replace: !!redo && hasVideo(redo) });
+    send({ name, file, fresh: !redo, add: !!redo && adding, replace: !!redo && !adding && hasVideo(redo) });
   }
   async function send(u) {
     const up = upload = { ...u, f: 0, state: 'sending', waiting: false, marks: [], moved: Date.now(), there: false };  // there: past the first check, the scan exists
     const waiting = (on) => { up.waiting = on; up.marks = []; uploadTick(); };
     const progress = (f) => { if (f < up.f) up.marks = []; up.f = f; up.moved = Date.now(); up.marks.push([up.moved, f * up.file.size]); while (up.marks.length > 2 && up.moved - up.marks[0][0] > 10000) up.marks.shift(); uploadTick(); };
     // The computer checks the capture as soon as the video is there, whatever happens to this page. Not in Manual: you run the steps.
-    const then = () => (P.modeOf(up.name) === 'manual' ? undefined : { stages: P.paths.mvs, ...answers(up.name) });
+    const then = () => (P.modeOf(up.name) === 'manual' && !up.add ? undefined : { stages: P.paths.mvs, ...answers(up.name) });
     const onNew = screen === 'new';
     if (onNew) busyNew(true);
     awake();
@@ -378,7 +404,7 @@ export function phoneScan(P) {
         if (onNew && !up.instead) await checkUpload(up.file, up.name);
         up.there = true;
         if (onNew) { askedTab = 'progress'; if (depth() > 1) { const there = new Promise((ok) => addEventListener('popstate', ok, { once: true })); history.back(); await there; } else open(up.name, { tab: 'progress' }); }
-        await uploadVideo(up.name, up.file, { replace: up.replace, instead: up.instead, then, progress, waiting });
+        await uploadVideo(up.name, up.file, { replace: up.replace, add: up.add, instead: up.instead, then, progress, waiting });
       }
       if (then()) { begun = up.name; setTimeout(() => { if (begun === up.name) { begun = null; changed(); } }, 8000); }
       await P.refreshList().then(() => P.current === up.name && P.refreshState()).catch(() => {});  // lost just now: Progress asks again
@@ -393,7 +419,7 @@ export function phoneScan(P) {
           if (upload === up) upload = null;
           if (!phone.on) { /* said below */ } else if (e.code !== 'other') sheet({ title: 'This page stopped sending', text: esc(e.message), close: 'OK' });
           else sheet({ title: 'That is another video', text: `The upload that stopped here is of <b>${esc(sameVideo(e.upload))}</b>. Choose that one to continue it, or send this one instead: what had arrived of the other is deleted.`,
-            close: 'Go back', buttons: [{ label: 'Send this one instead', kind: 'main', run: () => send({ ...u, replace: hasVideo(u.name), instead: e.upload.id }) }] });
+            close: 'Go back', buttons: [{ label: 'Send this one instead', kind: 'main', run: () => send({ ...u, replace: !u.add && hasVideo(u.name), instead: e.upload.id }) }] });
         }
         if (gone && P.current === up.name) {
           P.deselect(); redo = null; $('mpName').value = up.name;
@@ -476,11 +502,13 @@ export function phoneScan(P) {
     const s = P.state, j = P.job, f = P.failure;
     if (upload?.name === P.current) return { kind: upload.state === 'sending' ? 'upload' : 'lost' };
     if (!s) return { kind: 'loading' };
-    if (j?.status === 'running') { begun = null; return j.checking ? { kind: 'check' } : { kind: 'run', st: j.current, good: j.capture?.verdict === 'good' }; }
+    if (j?.status === 'running') { begun = null; return j.checking ? { kind: 'check', join: !!j.joining } : { kind: 'run', st: j.current, good: j.capture?.verdict === 'good' }; }
     if (s.upload) return { kind: s.upload.active ? 'elsewhere' : 'lost' };
     const any = P.paths.mvs.some((st) => s.done[st]) || s.done.vggt;
     if (!s.meta?.video && !any) return { kind: 'novideo' };
     if (begun === P.current) return { kind: 'begin' };
+    const extra = waitingVideo(s);
+    if (extra) return { kind: extra.state === 'apart' ? 'apart' : 'added' };
     if (s.new_video && !(s.tried && f)) return { kind: 'start' };
     if (undecided(s.capture)) return { kind: s.capture.verdict };
     if (j?.paused) return { kind: 'ask', st: j.paused.stage };
@@ -495,7 +523,7 @@ export function phoneScan(P) {
   const chips = (key, labels) => `<div class="mp-chips" role="group">${Object.entries(P.choices?.[key === 'subject' ? 'subjects' : 'coverage'] || {}).map(([k, v]) =>
     `<button type="button" data-key="${key}" data-choice="${k}" aria-pressed="${P.assist[key] === k}">${esc(labels[k] || v.label)}</button>`).join('')}</div>`;
   const questions = (lead = '') => `<h3>${lead}${lead ? 'what' : 'What'} did you film?</h3>${chips('subject', SUBJECT)}<h3>How did you film it?</h3>${chips('coverage', COVERAGE)}`;
-  function nowHtml({ kind, st, good }) {
+  function nowHtml({ kind, st, good, join }) {
     const w = P.scans.find((x) => x.name === P.current), pic = w?.preview != null ? `<img class="mp-pic" src="${esc(thumbUrl(w))}" alt="">` : '';
     const model = P.state?.layers && ['textured', 'clean', 'raw', 'custom'].some((k) => P.state.layers[k]);
     const see = model ? big('3d', 'See it in 3D', { ico: 'cube' }) : '';
@@ -516,7 +544,12 @@ export function phoneScan(P) {
       }
       case 'novideo': return `<h2>No video yet</h2>${P.state.upload_removed ? `<p>${esc(removedText(P.state.upload_removed))}</p>` : ''}<p class="muted">Film something, or choose a video from your phone.</p>${big('film', 'Add a video', { kind: 'main', ico: 'video' })}`;
       case 'begin': return '<h2>Checking your capture</h2><p class="muted">Your video is on the computer. It is starting…</p>';
-      case 'check': return `<h2>Checking your capture</h2><p class="muted">Stay near the object: you'll know in a few minutes whether to film it again.</p>
+      case 'apart': return `<h2 class="warn">The new video doesn't join</h2><p>It has too little in common with what you filmed before, so the computer can't tell where it belongs. <b>Your scan is as it was.</b></p>
+        <div class="mp-note-box">Film it again: start and end where you already filmed, from the same distance and in the same light. Don't move the object in between.</div>
+        ${big('fill', 'Film that side again', { kind: 'main', ico: 'video' })}${big('leave', 'Go on without it')}`;
+      case 'added': return `<h2 class="warn">Your new video is not added yet</h2><p>It is on the computer. Your scan is as it was.</p>${P.failure ? '<div id="mpJoinErr" class="mp-note-box bad"></div>' : ''}
+        ${big('join', 'Add it to the scan', { kind: 'main' })}${big('leave', 'Go on without it')}`;
+      case 'check': return `<h2>${join ? 'Checking your new video' : 'Checking your capture'}</h2><p class="muted">${join ? "Stay near the object: you'll know in a few minutes whether it joins what you had." : "Stay near the object: you'll know in a few minutes whether to film it again."}</p>
         <div class="mp-box"><b id="mpRunT"></b><p class="muted" id="mpRunD"></p><div class="mp-bar-line big" id="mpRunBar"><i></i></div><span class="muted" id="mpRunL"></span></div>
         <div class="mp-note-box ok">You can lock your phone now. Your computer does the rest.</div>
         <details class="mp-fold" ${P.assist.subject && P.assist.coverage ? '' : 'open'}><summary>What you filmed</summary>${questions()}</details>`;
@@ -554,9 +587,14 @@ export function phoneScan(P) {
       if (P.assist.coverage !== 'turntable') P.choose('coverage', 'turntable');
       e.target.closest('button').disabled = true;
       P.runStages(P.paths.mvs.slice(CHECK.indexOf('sfm'))).catch((err) => { nowKey = ''; changed(); $('runErr').textContent = err.message; });
-    } else if (act === 'refilm') filmAgain(P.scans.find((w) => w.name === P.current) || { name: P.current, video: true });
+    } else if (act === 'join') {
+      e.target.closest('button').disabled = true;
+      P.runStages(P.paths.mvs, true).catch((err) => { nowKey = ''; changed(); $('runErr').textContent = err.message; });
+    } else if (act === 'fill') newScan(P.current, true);
+    else if (act === 'leave') { const v = waitingVideo(P.state); if (v) askTakeOut(P.scans.find((w) => w.name === P.current) || { name: P.current }, v); }
+    else if (act === 'refilm') filmAgain(P.scans.find((w) => w.name === P.current) || { name: P.current, video: true });
     else if (act === 'photos') P.showTab('photos');
-    else if (act === 'again') send({ name: upload.name, file: upload.file, fresh: false, replace: upload.replace });
+    else if (act === 'again') send({ name: upload.name, file: upload.file, fresh: false, add: upload.add, replace: upload.replace });
     else if (act === 'finish') finishUpload(P.current, P.state.upload).then(() => reread(P.current)).catch((err) => sheet({ title: 'Not yet', text: esc(err.message), close: 'OK' }));
     else if (act === 'discard') askDiscard({ name: P.current, upload: P.state.upload });
     else if (act === 'film') { if (upload?.state === 'failed') upload = null; newScan(P.current); }
@@ -585,11 +623,12 @@ export function phoneScan(P) {
     const now = needs(), s = P.state;
     if (['check', 'gap', 'again'].includes(now.kind) && $('mpProgress').dataset.now !== now.kind) $('mpProgress').scrollTop = 0;  // its news is at the top
     $('mpProgress').dataset.now = now.kind;  // for phone.css and the browser tests
-    const key = JSON.stringify([P.current, now, s?.version, s?.done, s?.stale, s?.orientation, P.assist.subject, P.assist.coverage, P.assist.placed, P.assist.advice, !!P.choices, upload?.error, s?.upload, s?.upload_removed, s?.meta?.video, P.failure?.log, s?.capture?.made, P.scans.find((w) => w.name === P.current)?.preview]);
+    const key = JSON.stringify([P.current, now, s?.version, s?.done, s?.stale, s?.orientation, P.assist.subject, P.assist.coverage, P.assist.placed, P.assist.advice, !!P.choices, upload?.error, s?.upload, s?.upload_removed, s?.meta?.video, s?.videos, P.failure?.log, s?.capture?.made, P.scans.find((w) => w.name === P.current)?.preview]);
     if (key !== nowKey) {
       nowKey = key;
       $('mpNow').innerHTML = nowHtml(now);
       if ($('mpResult')) P.stageResult($('mpResult'), now.st, true);
+      if ($('mpJoinErr')) $('mpJoinErr').textContent = P.failure.status === 'cancelled' ? 'You stopped it before it was added.' : `${label(P.failure.stage)} did not finish: ${P.failure.diagnostics?.[0]?.message || 'see the log below'}`;
     }
     for (const id of ['mpAll', 'mpLog', 'mpModeRow']) $(id).hidden = ['upload', 'novideo', 'loading'].includes(now.kind) || (['lost', 'elsewhere'].includes(now.kind) && !s?.done?.frames);
     clearTimeout(follow);
