@@ -155,7 +155,7 @@ def decide(m: dict, check: dict | None = None) -> dict:
              "the camera hardly moved", "Next time: walk around the object, slowly.")
     if n < FEW_KEYFRAMES and m.get("samples", 0) >= LONG_ENOUGH:  # keyframes are taken as the picture changes
         return say(*still)
-    if n < FEW_KEYFRAMES:
+    if n < FEW_KEYFRAMES and not (fast and share < PLACED_LITTLE):
         return say("again", "few-pictures", "Film it again", f"The video gave only {n} usable picture{'' if n == 1 else 's'}. "
                    "That is too few for a model.", "the video is too short", "Next time: film for 20 to 60 seconds, walking slowly around the object.")
     if share < PLACED_LITTLE:
