@@ -639,7 +639,10 @@ function render() {
     pending = false;
     fadeWires();
     nav.clip();  // near / far follow the camera (#22)
+    const under = shapes.alone ? Object.values(layerObj).filter((o) => o?.visible) : [];  // the clean model is seen without the scan
+    under.forEach((o) => { o.visible = false; });
     renderer.render(scene3, camera);
+    under.forEach((o) => { o.visible = true; });
     const i = renderer.info.render;
     $('stats').textContent = `${i.calls} draw calls · ${fmt(i.triangles)} tris · ${fmt(i.points)} pts`;
   });
