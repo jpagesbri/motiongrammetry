@@ -390,6 +390,9 @@ mg ui --allow-host my-pc.example.ts.net   # also opened as that name (repeatable
   - A leftover's photos are the keyframes that see it with nothing in the way, best first and from different sides, with its outline. They need the cameras the mesh was made with.
   - The result is outdated when the mesh it was made from changes, or when another becomes the one to look at (edits saved or deleted). It is then still listed, not drawn.
   - Lengths are kept in the reconstruction's units and turned into mm when shown, so the real size changes the numbers alone.
+  - The **Model** tab builds a closed solid from them ([how](pipeline.md#a-model-made-of-the-shapes)). `POST /shapes/build` (`{"tidy": true, "parts": {"p1": "add"|"subtract"|"out"}}`) runs `mg shapes --build` the same way as a search.
+    The choices are the last model's while it is current, else the proposal. `GET /shapes/solid` is the model with a part per face, drawn instead of the scan; `GET /shapes/deviation` is the scan's mesh with a distance per face.
+  - The model is outdated when the mesh changes or another search gives other shapes: still listed, not drawn, not exported. The leftovers stay in the **Shapes** tab whether or not there is a model.
 - **3D preview** (three.js): camera frusta, sparse points, dense cloud, raw / clean / textured
   mesh, all in one Y-up frame. The **Layers** box (top left, one fixed width whatever is open or
   ticked: long lines wrap inside it) holds, under the layer rows, a

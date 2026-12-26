@@ -345,7 +345,7 @@ the line says the size is outdated and exports stop using it until you set it ag
 <p>For man-made objects: finds the <b>flat faces, cylinders and spheres</b> a scan is made of and measures them. In the <b>Layers</b> box, click
 <b>Find shapes</b>, then the button of the same name. It takes up to a minute; you can close the panel meanwhile. Your mesh is not changed.</p>
 <p>Each shape has its own colour on the model and a line in the list, with its size, its <b>fit error</b> (how far the scan typically is from it) and its share
-of the surface. Click a line, or the model, to pick one out. The <b>±</b> of a diameter is what the scan's roughness leaves open. These
+of the surface. Click a line, or the model, to pick one out. The <b>±</b> of a diameter is what the scan's roughness leaves open: on test objects the true one was within it about 9 times in 10. These
 are measurements of the scan, <b>not a caliper's</b>. Lengths are in mm once the scan has its <a href="#size">real size</a>; without one they are in <b>u</b>, with the object's size
 taken as 100 u, and only angles and proportions mean something. You can set the real size later: the numbers change, and nothing has to be found again.</p>
 <table>
@@ -359,6 +359,19 @@ Frames &amp; masks (Photos on a phone).</p>
 <p><b>Tolerance</b> is how far from a shape its surface may be. Try <b>Loose</b> when a rough scan's faces come out in pieces, <b>Strict</b> when parts that differ are taken for one. The same scan and tolerance
 always give the same shapes. When the mesh changes, the panel says they are out of date: find them again. Plants, faces and figures are not made of such shapes, and the panel
 says so instead of listing any. Small holes, rounded edges and threads are lost in a video scan's noise.</p>
+<h3 id="shape-model">A clean model made of the shapes</h3>
+<p>The panel's <b>Model</b> tab makes one closed, clean solid of whole cylinders, spheres and blocks. It is kept beside your scan, <b>whose mesh is not changed</b>.</p>
+<ol>
+  <li>Look at the <b>Parts</b>. Each is proposed as <b>Add</b>, <b>Subtract</b> (a hole, a pocket) or <b>Leave out</b>. What the app is not sure of is left out, and it says why. Change what you know better.</li>
+  <li>Press <b>Build the model</b>. It is then shown instead of the scan.</li>
+  <li><b>Scan against it</b> shows your scan coloured by its distance from the model: <b>red</b> is outside it, <b>blue</b> inside, pale is on it. Click a place to read its distance.</li>
+  <li>Look through <b>Not in the model</b>: the areas of the scan that are further off, with the photos that show them. They may be real parts that no simple shape explains, damage, or noise.</li>
+  <li><b>Download STL</b>, or take it out later with <a href="#export">Export…</a> as <b>Model made of shapes</b>.</li>
+</ol>
+<p><b>Tidy the shapes up first</b> makes shapes exactly parallel, square, equal or on one axis, or joins two pieces of one cylinder, but only where the scan's roughness leaves it open. The list under it says what was changed,
+by how much and what was measured, and which near misses were left alone. Untick it to build with every shape as measured.</p>
+<p>An end or a side the scan never saw, such as the one the object stood on, is put where the scan stops, and the part says so: check that length. Without a <a href="#size">real size</a> the STL
+comes out with the object 100 mm big. When the mesh or the shapes change, the model is out of date: build it again. Measurements can't be typed in yet.</p>
 <h3 id="frames">Preview: frames and masks</h3>
 <figure><img src="/help/frames.jpg" alt="The frame viewer" loading="lazy">
   <figcaption>A keyframe with its mask: the background veiled, the subject tinted. The bar at the bottom is the subject's
@@ -399,6 +412,7 @@ is also downloadable on its own).</p>
   <tr><td>Textured model</td><td>GLB, OBJ + MTL + PNG (zip)</td><td>Viewers, Blender, the web, AR</td></tr>
   <tr><td>Clean mesh (a colour per vertex)</td><td>GLB, PLY, OBJ</td><td>Editing, measuring, when no texture is needed</td></tr>
   <tr><td>3D print: one closed solid, Z-up, in mm</td><td>STL, 3MF (keeps the unit)</td><td>Slicers</td></tr>
+  <tr><td>Model made of shapes: the clean solid you <a href="#shape-model">built</a>, Z-up, in mm</td><td>STL</td><td>Slicers, CAD</td></tr>
   <tr><td>Raw mesh, before cleanup</td><td>PLY, OBJ, GLB</td><td>Inspection, other cleaners</td></tr>
   <tr><td>Dense point cloud</td><td>PLY</td><td>Point-cloud tools (CloudCompare, …)</td></tr>
   <tr><td>Cameras: the COLMAP model</td><td>COLMAP (zip of <code>sparse/0</code>)</td><td>Gaussian splatting, NeRF, other photogrammetry tools</td></tr>
