@@ -32,6 +32,7 @@ PLACED_LITTLE = 0.5    # of the keyframes: under it SfM's own quality gate fails
 GAP_WIDE = 75.0        # degrees without a picture of the object
 AWAY_MANY = 0.25       # of the pictures without the object in view
 BREAK_SHARE = 0.1      # both parts of a broken path hold at least this share of the pictures
+GOES_ON = 20.0         # degrees around the object, from before a few stray pictures to after them
 BLUR_MANY = 0.25       # of the viewpoints had only blurred frames (as advice.py)
 FAST_MOTION = 0.08     # picture widths moved per analysed frame (10 a second)
 MIN_VOTE = 0.4         # the object is in the mask of this share of the pictures, or its place is not trusted
@@ -161,7 +162,7 @@ def decide(m: dict, check: dict | None = None) -> dict:
         why = ("The camera moved too fast, so most of them are blurred or have too little in common." if fast
                else "They have too little in common to tell where each was taken from.")
         return say("again", "too-fast" if fast else "not-placed", "Film it again",
-                   f"Only {placed} of {n} pictures could be placed. {why}",
+                   f"{f'Only {placed}' if placed else 'None'} of {'' if placed else 'the '}{n} pictures could be placed. {why}",
                    "the video moves too fast" if fast else "the pictures don't connect", SLOWER if fast else OVERLAP)
     if path.get("collapsed"):
         return say("again", "still", "Film it again", "The pictures don't show how the camera moved: most of them seem to be taken from the same spot.",
@@ -172,7 +173,7 @@ def decide(m: dict, check: dict | None = None) -> dict:
         return say(*still)
     if where and coverage == "around" and where[0] >= GAP_WIDE:
         return say("gap", "side", *_side_missing(where, cams, seen, n, not (check or {}).get("coverage")), gap={"from": where[1], "to": where[2]})
-    broken = _broken(path, [c["k"] for c in cams])
+    broken = _broken(path, cams)
     if broken:
         return say("gap", "break", "The pictures don't connect", f"Between pictures {broken[0] + 1} and {broken[1] + 1} the camera moved "
                    "too much at once. Parts of the model could be doubled or in the wrong place.", "the pictures don't connect", OVERLAP)
@@ -183,12 +184,20 @@ def decide(m: dict, check: dict | None = None) -> dict:
     return say("good", "good", "Good capture")
 
 
-def _broken(path: dict, placed: list[int]) -> tuple[int, int] | None:
-    """The jump of the camera path that cuts off a real part of the pictures: one or two at an end don't matter."""
-    for j in sorted(path.get("jumps") or [], key=lambda j: -j["ratio"]):
-        before = sum(k <= j["from"] for k in placed)
-        if min(before, len(placed) - before) >= BREAK_SHARE * len(placed):
-            return j["from"], j["to"]
+def _broken(path: dict, cams: list[dict]) -> tuple[int, int] | None:
+    """The jump of the camera path that cuts off a real part of the pictures. A few stray ones don't matter, at an
+    end or on the way when the path goes on from where it was."""
+    parts, jumps = [[]], {j["from"]: j for j in path.get("jumps") or []}
+    for c in cams:  # in the order they were filmed
+        parts[-1].append(c)
+        if c["k"] in jumps:
+            parts.append([])
+    big = [p for p in parts if len(p) >= max(1, BREAK_SHARE * len(cams))]
+    for a, b in zip(big, big[1:]):
+        a, b = a[-1], b[0]
+        straight = jumps.get(a["k"], {}).get("to") == b["k"]
+        if straight or abs((b["a"] - a["a"] + 180) % 360 - 180) > GOES_ON or abs(b["r"] - a["r"]) > 0.3:
+            return a["k"], b["k"]
     return None
 
 
