@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
 import logging
 import os
 import shutil
@@ -68,8 +69,6 @@ def cmd_doctor(_: argparse.Namespace) -> int:
 
 
 def _options(a: argparse.Namespace) -> dict:
-    import json
-
     from .options import OPTIONS, resolve
 
     explicit = {o.name: getattr(a, o.name, None) for o in OPTIONS}

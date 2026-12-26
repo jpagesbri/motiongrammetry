@@ -111,7 +111,9 @@ class Job:
     def _run(self, route):
         body = json.loads(route.request.post_data)
         self.asked.append(body)
-        route.fulfill(json=self.running(body["stages"], body["stages"][0]))
+        self.running(body["stages"], body["stages"][0])
+        self.snap.update(checking=bool(body.get("check")), joining=bool(body.get("join")))  # as the next poll finds it too
+        route.fulfill(json=self.snap)
 
     def _cancel(self, route):
         self.cancelled += 1

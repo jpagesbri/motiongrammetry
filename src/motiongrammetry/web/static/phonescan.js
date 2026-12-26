@@ -530,7 +530,7 @@ export function phoneScan(P) {
     const n = P.state ? remaining().length : 0, all = path().length;
     switch (kind) {
       case 'upload': return `<h2 id="mpUpH">Uploading your video</h2><p class="muted" id="mpUpT">starting…</p><div class="mp-bar-line big"><i id="mpUpBar"></i></div>
-        <div class="mp-note-box warn" id="mpUpN">Keep this page open until the upload ends.</div>${questions('Meanwhile: ')}`;
+        <div class="mp-note-box warn" id="mpUpN">Keep this page open until the upload ends.</div>${upload?.add ? '' : questions('Meanwhile: ')}`;  // about the whole scan, not this side
       case 'elsewhere': return `<h2>${stoppedText(P.state.upload)}</h2><p>${esc(sameVideo(P.state.upload))}</p><div class="mp-bar-line big"><i style="width:${100 * P.state.upload.offset / P.state.upload.size}%"></i></div>
         <p class="muted">It is coming from another page or device: keep that one open.</p>`;
       case 'lost': {  // stopped: in this page (upload), or before it was opened
@@ -552,7 +552,7 @@ export function phoneScan(P) {
       case 'check': return `<h2>${join ? 'Checking your new video' : 'Checking your capture'}</h2><p class="muted">${join ? "Stay near the object: you'll know in a few minutes whether it joins what you had." : "Stay near the object: you'll know in a few minutes whether to film it again."}</p>
         <div class="mp-box"><b id="mpRunT"></b><p class="muted" id="mpRunD"></p><div class="mp-bar-line big" id="mpRunBar"><i></i></div><span class="muted" id="mpRunL"></span></div>
         <div class="mp-note-box ok">You can lock your phone now. Your computer does the rest.</div>
-        <details class="mp-fold" ${P.assist.subject && P.assist.coverage ? '' : 'open'}><summary>What you filmed</summary>${questions()}</details>`;
+        <details class="mp-fold" ${join || (P.assist.subject && P.assist.coverage) ? '' : 'open'}><summary>What you filmed</summary>${questions()}</details>`;
       case 'gap': case 'again': return verdictHtml(P.state.capture, big);
       case 'run': return `${good ? '<div class="mp-note-box ok"><b>Good capture.</b> Building the full model now. You can put your phone away.</div>' : ''}<h2 id="mpRunT">${esc(label(st))}</h2><p class="muted" id="mpRunD">${SAYS[st] || ''}</p><div class="mp-bar-line big" id="mpRunBar"><i></i></div><p class="muted" id="mpRunL"></p>${good && P.job.capture.cams?.length ? `<div class="mp-box">${ring(P.job.capture)}</div>` : ''}`;
       case 'start': return `<h2>Ready to start</h2><p class="muted">Your video is on the computer. It makes the model in ${all} steps, usually ${esc(P.timeFor(path()).replace('~', 'about '))}. After the first three it tells you whether the video is good enough. You can lock your phone while it works.</p>
