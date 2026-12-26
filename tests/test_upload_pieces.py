@@ -170,7 +170,14 @@ def test_many_random_cuts_give_the_same_file(server):
                 s.close()  # else it stays open while the next one starts
             cuts += 1
         else:
-            done = put(base, "s", key, at, data[at:])[1]["done"]
+            # An open piece that only now gets its turn moves the offset on: refused, or cut off while it is being sent.
+            # As the page does, ask again; the video at the end is what counts.
+            try:
+                status, r = put(base, "s", key, at, data[at:])
+            except (urllib.error.URLError, ConnectionError):
+                continue
+            assert status == 200 or (status, r["code"]) == (409, "offset"), r
+            done = status == 200 and r["done"]
     assert sha(state(base, "s")["meta"]["video"]) == sha(data)
 
 
