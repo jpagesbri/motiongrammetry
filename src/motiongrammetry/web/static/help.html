@@ -140,8 +140,10 @@ shows the result. (To open the app from your phone, see <i>Use it from your phon
   object. You can lock the phone or close the page: it goes on, and the answer is there when you come back.
     <ul>
       <li><b>Good capture</b>: it builds the full model by itself.</li>
-      <li><b>A side is missing</b>, or the pictures don't connect: it waits. <b>Film again</b>, or <b>Build it anyway</b> if
-      that part does not matter to you.</li>
+      <li><b>A side is missing</b>: it waits. <b>Film just this side</b> adds a second video to the scan
+      (<a href="#more-videos">how to film it</a>), <b>Film all of it again</b> starts over, and <b>Build it anyway</b> goes on without
+      that side.</li>
+      <li><b>The pictures don't connect</b>: it waits. <b>Film again</b>, or <b>Build it anyway</b>.</li>
       <li><b>Film it again</b>: too little to build from, with the reason and what to do differently. If you turned the object
       in front of a still camera, choose <b>The object turned, not me</b>.</li>
     </ul>
@@ -165,8 +167,8 @@ a look. When a camera path is broken, <b>View path</b> opens a map that you drag
 <b>Install app</b>, then open motiongrammetry from its icon. It is the same app, still running on your computer; the phone's own
 status bar stays, and the phone's Back goes back. Nothing in the phone's settings changes, and to undo it you remove the icon.</p>
 <p>In Progress, <b>All steps</b> has each step's result and options: the main ones in
-<b>Assisted</b>, all of them in <b>Manual</b>. <b>⋮</b> at the top has Export, Film again (another video for the same scan),
-Duplicate, Remove the video and Delete. Sculpting and painting need a bigger screen: open the scan on your computer.</p>
+<b>Assisted</b>, all of them in <b>Manual</b>. <b>⋮</b> at the top has Export, Film again (another video in the place of the one there is),
+Add a video, Duplicate, Remove the video and Delete. Sculpting and painting need a bigger screen: open the scan on your computer.</p>
 
 <h2 id="assisted">Assisted run</h2>
 <p>A guided run for your own capture: choose <b>Assisted</b> at the top of the Run tab (Manual is the same screen, see below). It asks what you filmed and how, picks
@@ -230,7 +232,7 @@ links lead to it. The keyboard works too: arrows to move, <kbd>Enter</kbd> to op
   computer running the app; if its disk has no room for the video and about 1 GB to process it, it says so before
   anything is sent.</li>
   <li>Each scan's <b>⋯</b> menu: <b>Upload a video…</b> (or <b>Replace the video…</b>, which asks first and shows both, or
-  <b>Continue the upload…</b> for one that stopped) on the Scan page; <b>Export…</b> (see <a href="#outputs">Export</a>); <b>Duplicate…</b>, which copies the keyframes and masks (optionally the cameras and mesh) so you can try
+  <b>Continue the upload…</b> for one that stopped) and <b>Add a video…</b> (<a href="#more-videos">more</a>) on the Scan page; <b>Export…</b> (see <a href="#outputs">Export</a>); <b>Duplicate…</b>, which copies the keyframes and masks (optionally the cameras and mesh) so you can try
   other settings without touching the original, with the uploaded video as its own (it takes no extra space);
   <b>Discard the upload…</b>, for one that stopped; <b>Remove the video…</b> (<a href="#uploads">see below</a>); and
   <b>Delete…</b>, which removes the scan's folder and everything in it after you type its name. A duplicate keeps its video
@@ -250,6 +252,21 @@ links lead to it. The keyboard works too: arrows to move, <kbd>Enter</kbd> to op
   much that is: nothing, while a duplicate has the same video. You lose making the keyframes again with other options, or
   adding more from that video; for that, upload it again. A video chosen by its path is a file of yours: it is never removed.</li>
 </ul>
+<h3 id="more-videos">More than one video</h3>
+<p>If a side is missing, film just that side and add it: on the phone <b>Film just this side</b>, or <b>⋮ → Add a video</b>; on the
+computer the scan's <b>⋯ → Add a video…</b>. The first video must have its cameras placed. So that the two join:</p>
+<ul>
+  <li><b>Start and end where you already filmed</b>, and pass the missing side in between. What both videos show is all that ties
+  them together.</li>
+  <li>Keep about the same distance and light, and don't use the zoom.</li>
+  <li><b>Don't move the object</b> between the videos, nor the things around it.</li>
+</ul>
+<p>The computer makes keyframes and masks for the new video and places the cameras of all of them together. If they join, the
+new pictures become part of the scan, and on the phone the capture check looks at everything again. <b>If they don't, it says so and
+the scan stays as it was</b>, with its model: film that side again, or go on without it.</p>
+<p>With more than one video, the same menu has <b>Videos</b>: tap an added one to take it out, with its pictures; the cameras then
+have to be placed again. <b>Remove the videos</b> frees the space of all of them and keeps their pictures. Filming again, or replacing
+the video, starts over with the new one alone.</p>
 <h3 id="run">Run tab</h3>
 <figure><img src="/help/generate.jpg" alt="The Run tab in Manual, on All steps" loading="lazy">
   <figcaption>Manual, on <b>All steps</b>: the steps on the left (tick the ones to run), every step's result on the right.</figcaption></figure>

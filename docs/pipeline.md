@@ -70,6 +70,14 @@ mg clean work
 mg texture work
 ```
 
+A second video of the same object, for a side the first one misses ([what it needs](#several-videos)):
+
+```bash
+mg frames side.mp4 work --add
+mg mask work --keep
+mg sfm work            # warns if the videos don't join; then mvs, clean, texture as above
+```
+
 GPU surface reconstruction with 2DGS:
 
 ```bash
@@ -160,6 +168,49 @@ pipeline. `mg check-cameras WORK` runs the check alone on an existing model (it 
 code 2 when it finds a break). On real scans: normal orbits peak at ×3–×5 the median step and ×1–×2
 the usual distance; the flat walk of issue #49 had jumps of ×12 to ×712 and four entrance cameras
 at ×19–×23.
+
+## Several videos
+
+A scan can have up to nine videos, each for a side that the others miss. Each has its own keyframes (`frame_00012.jpg` from the first,
+`video02_00012.jpg` from the second), at the pace of the first one, and its own lens, since it can be another phone, another zoom, or
+the phone held the other way. Within a video everything is matched as for one alone, and every 3rd picture of one video with every 3rd of
+the others: nothing says beforehand which of them show the same side.
+
+**Placed is not joined.** Where two videos share little, a few false matches (the other side of a symmetric object) put every picture
+somewhere, at a normal error, and wrong. So a video counts as joined only if (`checks.apart_diag`)
+
+- at least half of its pictures are placed,
+- the pairs of pictures that tie it to the others agree with the model: at least 70% of them, and at least 6, and
+- the cameras that were there before stayed where they were, within 10% of their usual distance to the object.
+
+If the global mapper's result fails this, the incremental one is tried: slower, and it gets some of them right. If that fails
+too, `mg sfm` warns `video-apart`, and in the web app the scan stays as it was.
+
+**What it was tried on.** [NAVI](https://navidataset.github.io), a public set where each object was filmed more than once and the true
+camera positions are known, so *right* means that the second video's cameras are within 10% of the distance to the object of
+where they really were. 18 pairs of videos of 8 small objects, both filmed separately with the object left in place, nearly all with two
+different cameras (a camera and a phone, or two phones). With up to 110 keyframes each.
+
+| Second video | Cases | Joined, right | Joined, wrong | Refused |
+|---|---|---|---|---|
+| Whole orbit, as the first | 18 | 17 | 1 (off by 11%) | 0 |
+| Just the missing 120°, and 30° more at each end | 11 | 10 | 0 | 1 |
+| The same, 15° more | 11 | 10 | 0 | 1 |
+| The same, nothing more | 11 | 8 | 0 | 3 |
+| Whole orbit, made darker / turned a quarter / zoomed in 2 times | 3 / 3 / 3 | 2 / 2 / 2 | 1 / 1 / 0 (the pair off by 11%) | 0 / 0 / 1 |
+| The object in another place, using only the object (`--mask-sfm`) | 7 | 7 | 0 | 0 |
+| The object in another place, using the whole picture | 3 | 1 | 0 | 2 |
+| Another object (5 pairs, with and without masks) | 10 | 0 | 0 | 10 |
+
+What this can't support:
+
+- **The partial videos are pieces cut from whole orbits.** The two pieces come from two separate videos, but nobody set out to film
+  just a side, with the app's advice.
+- **The limits were chosen on these same cases.** In this table the third one (cameras that moved) was judged by the true positions; in
+  the app it is by the model there was before.
+- **Dark, turned and zoomed are made from good videos.** Different distances were not tried on their own.
+- **Small objects on a table, indoors.** No people, rooms or outdoor objects. An object that was moved within the same room was not tried:
+  leave it where it is.
 
 ## Capture tips
 
