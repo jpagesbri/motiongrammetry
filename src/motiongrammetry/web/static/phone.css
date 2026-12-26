@@ -182,7 +182,7 @@ body .cpv-map, body .cpv-strip { touch-action: none; }
 .mp-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .mp-chips button { min-height: 44px; padding: 8px 14px; border: 0; border-radius: 22px; background: var(--panel2); color: var(--text); font: inherit; cursor: pointer; }
 .mp-chips button[aria-pressed=true] { background: var(--accent); color: #06121f; font-weight: 600; }
-.mp-pic { display: block; width: 100%; max-height: 46dvh; object-fit: contain; margin: 0 0 14px; border-radius: 16px; background: var(--bg); }
+.mp-pic { display: block; width: 100%; aspect-ratio: 4 / 3; max-height: 46dvh; object-fit: contain; margin: 0 0 14px; border-radius: 16px; background: var(--bg); }
 
 /* a scan: its tabs at the bottom, over the page's Run and Preview */
 .work { grid-area: work; }

@@ -538,6 +538,19 @@ def test_edit_is_a_note_and_loads_no_model_until_the_window_is_wide(page, app):
     expect(page.locator("#mpTitle")).to_have_text(SCAN)
 
 
+def test_the_picture_of_the_model_keeps_its_place_while_it_loads(page, app, size):
+    """It is made again when the scan opens: what is under it must not jump away from the finger."""
+    page.route("**/preview.jpg*", lambda r: None)  # held
+    progress(page, kind="ready")
+    expect(page.locator("#mpNow [data-act='3d']")).to_be_visible()  # Progress is on screen
+    picture = "document.querySelector('#mpNow .mp-pic')"  # read in one go: it is replaced when it is made again
+    loaded, height = page.evaluate(f"[{picture}.naturalWidth > 0, {picture}.getBoundingClientRect().height]")
+    assert not loaded and height > 100
+    page.unroute("**/preview.jpg*")  # lets the ones held go on
+    page.wait_for_function(f"{picture}.naturalWidth > 0")
+    assert page.evaluate(f"{picture}.getBoundingClientRect().height") == height
+
+
 def test_turning_the_phone_keeps_the_place(page, app, size):
     progress(page)
     page.locator("#modeTabs [data-value=manual]").tap()
