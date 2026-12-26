@@ -233,7 +233,8 @@ def cmd_export(a: argparse.Namespace) -> int:
     src = exports.export_file(ws, r["file"])
     dst = out / r["file"] if folder else out
     for f in r["files"]:
-        print(f"{f['label']} ({f['format']}): {'reused' if f['cached'] else 'made'}, {f['size'] / 1e6:.1f} MB")
+        print(f"{f['label']} ({f['format']}): {'reused' if f['cached'] else 'made'}, {f['size'] / 1e6:.1f} MB"
+              + (", at its real size" if (f.get("info") or {}).get("real_size") else ""))
         for i in f.get("issues", []):
             print(f"  {i['level']}: {i['message']}" + (f" -> {i['hint']}" if i.get("hint") else ""))
     if not folder and dst.suffix.lower() != src.suffix.lower():
@@ -412,7 +413,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--out", help="file or folder to copy the result to (default: here); a trailing / or a name "
                     "without an extension is a folder, made if missing (see below)")
     sp.add_argument("--up", choices=["auto", "plane", "camera", "none"])
-    sp.add_argument("--height", type=float, help="real height in mm (GLB in metres); prints default to the scan's print height")
+    sp.add_argument("--height", type=float, help="height in mm (GLB in metres). Without it: the real size set in the web UI, "
+                    "if any; else as scanned, and prints at the scan's print height")
     sp.add_argument("--print-mode", choices=["auto", "solid", "shell"])
     sp.add_argument("--print-stand", choices=["auto", "none"])
     sp.add_argument("--print-min-wall", type=float)

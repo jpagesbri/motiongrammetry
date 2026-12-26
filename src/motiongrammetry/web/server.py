@@ -38,6 +38,8 @@ Preview data is served in the raw SfM frame together with one 4x4 "scene" transf
   GET  /api/workspaces/<ws>/image/<frames|masks>/<file>   full size, for the frame viewer
   GET  /api/workspaces/<ws>/frame-stats     per keyframe: sharpness, mask coverage, has a camera
   POST /api/workspaces/<ws>/orientation     {"transform": 4x4 | null} -> set / reset the orientation
+  POST /api/workspaces/<ws>/scale           {"points": [[x,y,z],[x,y,z]] | null, "length", "unit": mm|cm|m|in,
+                                            "cameras"} -> set / remove the real size (scale.py)
   POST /api/workspaces/<ws>/duplicate       {"name", "reconstruction": bool} -> copy to try other settings
                                             (an uploaded video becomes the copy's own: a hard link)
   GET  /api/workspaces/<ws>/size            bytes on disk, what deleting frees, the video if it lives outside the
@@ -109,7 +111,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import numpy as np
 
-from .. import capture, exports
+from .. import capture, exports, scale
 from ..checks import apart_diag
 from ..diagnostics import EXIT_CANCELLED, EXIT_GATE, EXIT_PREFLIGHT, warn
 from ..workspace import RAW_MESH, STAGES, UPSTREAM, Workspace
@@ -638,6 +640,7 @@ class App:
             "scan_edge": self.scan_edge(ws),
             "preview_stale": self.preview_stale(ws),
             "orientation": self.orientation(ws),
+            "scale": scale.state(ws),  # the real size, set from one known length
             "capture": self.capture(ws),
             "version": self._version(ws),
         }
@@ -1115,6 +1118,15 @@ class App:
             tmp.write_text(json.dumps({"transform": T.tolist(), "cameras": cams.stat().st_mtime_ns}))
             tmp.replace(p)
         return self.orientation(ws)
+
+    def set_scale(self, ws: Workspace, body: dict) -> dict:
+        """Set the real size from two points and their distance, or drop it (points null). Nothing is
+        rebuilt: exports made at another size are outdated (exports.py)."""
+        self._editable(ws)
+        if "points" not in body:
+            raise ValueError("points: two [x, y, z], or null to remove the real size")
+        scale.save(ws, body["points"], body.get("length"), body.get("unit", "mm"), body.get("cameras"))
+        return scale.state(ws)
 
     # ---- frame viewer -------------------------------------------------------------------------
     def image(self, ws: Workspace, kind: str, name: str) -> Path:
@@ -1888,6 +1900,8 @@ def make_handler(app: App, allow_hosts=()):
                     return self._json(exports.export(ws, self._body()))
                 if parts[3] == "orientation":
                     return self._json(app.set_orientation(ws, self._body().get("transform")))
+                if parts[3] == "scale":
+                    return self._json(app.set_scale(ws, self._body()))
                 if parts[3] == "run":
                     body = self._body()
                     job = app.run(ws, body.get("stages", []), body.get("options", {}), body.get("pause_on"), body.get("check"), body.get("join") is True)

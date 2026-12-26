@@ -30,7 +30,7 @@ def _codes_in_the_source() -> set[str]:
 def test_every_diagnostic_code_has_a_short_form_within_the_limits():
     codes = _codes_in_the_source()
     assert len(codes) > 50  # the scan found them
-    missing = sorted(codes - set(SHORT) - {"print-shell"})  # the print report (Export window) has its own list
+    missing = sorted(codes - set(SHORT) - {"print-shell", "print-base", "real-size-unused"})  # the print report (Export window) has its own list
     assert not missing, f"no short form (diagnostics.SHORT) for: {missing}"
     for code, (title, line) in SHORT.items():
         assert 1 <= words(title) <= TITLE_WORDS, (code, title)
