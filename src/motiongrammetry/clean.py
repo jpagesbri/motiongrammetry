@@ -333,6 +333,16 @@ def fit_ground_plane(recon: pycolmap.Reconstruction, masks_dir: Path | None = No
     return n, float(d)
 
 
+def _camera_up(R: np.ndarray, centres: np.ndarray) -> np.ndarray:
+    """Up, from the cameras alone (their rotations and centres): see gravity_alignment."""
+    up = -R[:, 1].mean(axis=0)
+    if len(centres) >= 8:
+        _, s, vt = np.linalg.svd(centres - centres.mean(0))
+        if s[1] > 0.3 * s[0] and s[2] < 0.25 * s[1]:  # an arc, not a line, and flat
+            up = vt[2] if vt[2] @ up > 0 else -vt[2]
+    return up / np.linalg.norm(up)
+
+
 def gravity_alignment(recon: pycolmap.Reconstruction, mesh_vertices: np.ndarray,
                       ground: tuple[np.ndarray, float] | None = None) -> np.ndarray:
     """4x4 transform taking the SfM frame to glTF's Y-up frame, subject centred on the origin
@@ -346,13 +356,8 @@ def gravity_alignment(recon: pycolmap.Reconstruction, mesh_vertices: np.ndarray,
         up = ground[0]
     else:
         posed = [img for img in recon.images.values() if img.has_pose]
-        ups = [img.cam_from_world().rotation.matrix().T @ np.array([0.0, -1.0, 0.0]) for img in posed]
-        up = np.mean(ups, axis=0)
-        centres = np.array([img.projection_center() for img in posed])
-        if len(centres) >= 8:
-            _, s, vt = np.linalg.svd(centres - centres.mean(0))
-            if s[1] > 0.3 * s[0] and s[2] < 0.25 * s[1]:  # an arc, not a line, and flat
-                up = vt[2] if vt[2] @ up > 0 else -vt[2]
+        up = _camera_up(np.array([img.cam_from_world().rotation.matrix() for img in posed]),
+                        np.array([img.projection_center() for img in posed]))
     up = up / np.linalg.norm(up)
     # Rotation taking `up` to +Y (Rodrigues; handle the antiparallel case).
     y = np.array([0.0, 1.0, 0.0])

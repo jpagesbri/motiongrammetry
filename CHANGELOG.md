@@ -25,6 +25,11 @@ the image with that version, and the About page and `mg --version` show it.
   screen: swipe for the next, pinch to zoom, drag to move, with Photo, Subject and Mask and a strip of
   thumbnails under them. The camera path's map moves and zooms the same way, and a tap opens a photo. Each
   view says once what the fingers do. The mouse and the keys work as before.
+- **On a phone, the video is checked while you are still by the object** (#73). When the upload ends, the computer starts by
+  itself, places the cameras and says in a few minutes whether the capture is good. A good one goes on to the full model.
+  If a side is missing or the pictures don't connect, it shows where from above and waits: **Film again** or **Build it
+  anyway**. If there is too little to build from, it says why and what to do differently. It goes on with the phone locked
+  or the page closed. Filming only one side, or an object that turns, is fine when you say so. Manual starts nothing by itself.
 - **The app can go on a phone's home screen**: **Add to Home screen** or **Install app** in the browser's
   menu gives it an icon, and from there it opens full screen, without the address bar (Help → *On a phone*).
 - **A new icon**: a cube whose two front sides are an M, on the home screen, in the browser's tab and beside the

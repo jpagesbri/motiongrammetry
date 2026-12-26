@@ -124,20 +124,21 @@ async function send(name, file, key, first, { progress, waiting }) {
 }
 
 /** A video file into a scan. The same video as an upload that stopped there continues it; another one is refused
- *  (code 'other') unless `instead` is that upload's id. `replace`: the scan has a video already, and that is fine. */
-export async function uploadVideo(name, file, { replace = false, instead, ...say } = {}) {
+ *  (code 'other') unless `instead` is that upload's id. `replace`: the scan has a video already, and that is fine.
+ *  `then()`: the run that the computer starts by itself once the video is there ({ stages, options, check }), or nothing. */
+export async function uploadVideo(name, file, { replace = false, instead, then, ...say } = {}) {
   const what = await describe(file);
-  await send(name, file, what.key, () => ask(`/api/workspaces/${enc(name)}/upload`, { ...what, replace, instead }, true), say);
+  await send(name, file, what.key, () => ask(`/api/workspaces/${enc(name)}/upload`, { ...what, replace, instead, then: then?.() }, true), say);
 }
 
 /** A new scan from a video file: made together with its upload, so one that is refused creates nothing.
  *  `created()` runs once the scan exists. */
-export async function uploadNewScan(name, file, { created, ...say } = {}) {
+export async function uploadNewScan(name, file, { created, then, ...say } = {}) {
   await checkUpload(file);
   const what = await describe(file);
   let r;
   for (let pause = 1000; !r; pause *= 2) {  // the same key: asking again is answered as the first time
-    try { r = await ask('/api/workspaces', { name, upload: what }, true); } catch (e) {
+    try { r = await ask('/api/workspaces', { name, upload: { ...what, then: then?.() } }, true); } catch (e) {
       if (!lost(e) || pause > 4000) throw e.refused ? e : new Error('The connection was lost before anything was sent.');
       await rest(pause);
     }
