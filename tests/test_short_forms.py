@@ -93,6 +93,8 @@ def _scans(tmp_path):
     yield ws("unstable", mask={"frames": 150, "mean_coverage": 0.3, "coverage_cv": 0.9, "empty_masks": 0},
              sfm={"frames": 150, "registered": 100, **base}, mvs={"resolution_level": 2},
              clean={"faces_out": 9000, "carved_vertices": 20, "vertices_in": 100, "carved_uncertain": 0.9})
+    yield ws("parts-cut-off", clean={"faces_out": 9000, "carved_vertices": 70, "vertices_in": 100, "carved_uncertain": 0.14,
+                                     "gentler_gain": 0.24, "gentler_share": 0.76})
     yield ws("approx", sfm={"frames": 150, "registered": 150, "points3D": 9000, "mean_reproj_error_px": 2.5},
              clean={"faces_out": 5000, "support_plane": True})
     for i, p in enumerate((BREAKS, FAR, COLLAPSED)):

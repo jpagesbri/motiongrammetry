@@ -25,6 +25,8 @@ the image with that version, and the About page and `mg --version` show it.
   screen: swipe for the next, pinch to zoom, drag to move, with Photo, Subject and Mask and a strip of
   thumbnails under them. The camera path's map moves and zooms the same way, and a tap opens a photo. Each
   view says once what the fingers do. The mouse and the keys work as before.
+- **Carve gently is suggested when Clean cut off wheels, ears or other parts** the masks missed in some
+  pictures (#86). It stayed silent when a lot of real background was removed too.
 - **New layers show up in 3D while a run goes on,** without reloading the page. They were missing when the model
   before them was still downloading, or when the connection was gone just as a step finished.
 - **On a phone, the video is checked while you are still by the object** (#73). When the upload ends, the computer starts by

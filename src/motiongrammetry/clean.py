@@ -19,6 +19,7 @@ import numpy as np
 import open3d as o3d
 import pycolmap
 
+from .advice import GENTLER
 from .mask import load_mask
 from .meshfix import edge_clashes, isin_sorted, unique_sorted
 from .workspace import Workspace
@@ -110,6 +111,31 @@ def restore_holes(
     return carve & ~np.where(carve, hole[np.maximum(label, 0)], False), int(hole.sum())
 
 
+def gentler_gain(triangles: np.ndarray, carve: np.ndarray, back: np.ndarray) -> float:
+    """How much a gentler ``bg_tolerance`` would bring back, as a share of what is kept.
+
+    ``back`` marks the carved vertices it would keep. Only patches attached to the kept surface
+    count: a loose piece is something else in the room, not a part the masks missed.
+    """
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    kept = np.zeros(len(carve), bool)
+    kept[triangles[~carve[triangles].any(axis=1)]] = True
+    if not kept.any() or not back.any():
+        return 0.0
+    edges = np.concatenate([triangles[:, [0, 1]], triangles[:, [1, 2]], triangles[:, [2, 0]]])
+    both = edges[back[edges].all(axis=1)]
+    n = len(carve)
+    _, label = connected_components(
+        coo_matrix((np.ones(len(both), np.int8), (both[:, 0], both[:, 1])), shape=(n, n)), directed=False)
+    a, b = edges[:, 0], edges[:, 1]
+    attached = np.zeros(int(label.max()) + 1, bool)
+    attached[label[a[back[a] & kept[b]]]] = True
+    attached[label[b[back[b] & kept[a]]]] = True
+    return float((back & attached[label]).sum() / kept.sum())
+
+
 def pieces_to_keep(faces: np.ndarray, areas: np.ndarray, min_component: float,
                    only_main: bool = False) -> np.ndarray:
     """Which connected pieces of the mesh to keep, from each piece's face count and area.
@@ -162,6 +188,17 @@ def clean_mesh(
             if holes:
                 log.info("filled %d carved holes from the raw mesh (%d vertices)",
                          holes, info["hole_vertices_restored"])
+        if bg_tolerance < GENTLER:
+            above = np.ones(len(verts), bool)
+            if ground is not None:  # what the support plane cut takes anyway is no gain
+                h = verts @ ground[0] + ground[1]
+                above = h >= ground_margin * (np.percentile(h[~carve], 99) if (~carve).any() else 0.0)
+            gain, doubtful = (gentler_gain(np.asarray(mesh.triangles), carve, carve & above & (n_bg <= t * n_in))
+                              for t in (GENTLER, 0.5))
+            info["gentler_gain"] = round(gain, 3)
+            # Parts the masks missed now and then are back by then; furniture they took for the subject
+            # now and then has most of it still to come.
+            info["gentler_share"] = round(gain / doubtful, 3) if doubtful else 0.0
         mesh.remove_vertices_by_mask(carve)
         info["carved_vertices"] = int(carve.sum())
         # How sure the masks were about what was carved: mostly unsure (background in at most half

@@ -811,6 +811,16 @@ def test_advice_reads_the_results_and_suggests_what_to_change(server):
     # a gentler run already: no more suggestion to carve gently
     ws.append_history({"stage": "clean", "status": "ok", "options": {"bg_tolerance": 0.35}})
     assert ("clean", "fix") not in {(i["stage"], i["level"]) for i in advise(ws)}
+    # attached parts the masks missed in some pictures, in a lot of real background (#86)
+    car = {"vertices_in": 400000, "carved_vertices": 290000, "carved_uncertain": 0.14, "faces_out": 170000}
+    # ... but not for few of them, for furniture the masks took for the subject (a small share), or twice
+    for gain, share, ran, level in ((0.24, 0.76, 0.15, "fix"), (0.09, 0.76, 0.15, "ok"), (0.25, 0.12, 0.15, "ok"),
+                                    (0.24, 0.76, 0.25, "ok")):
+        ws.record("clean", {**car, "gentler_gain": gain, "gentler_share": share})
+        ws.append_history({"stage": "clean", "status": "ok", "options": {"bg_tolerance": ran}})
+        found = [i for i in advise(ws, "person") if i["stage"] == "clean" and i["level"] != "tip"]
+        assert [i["level"] for i in found] == [level], (gain, share, ran)
+        assert level == "ok" or (found[0]["apply"] == {"bg_tolerance": 0.25} and found[0]["rerun"] == ["clean", "texture"])
     # over HTTP, and the assisted mode's choices
     status, r = call(base + "/api/workspaces/a/advice?subject=person")
     assert status == 200 and any(i["stage"] == "sfm" for i in r)
