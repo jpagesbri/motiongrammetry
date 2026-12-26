@@ -56,6 +56,10 @@ mg ui --allow-host my-pc.example.ts.net   # also opened as that name (repeatable
   phone's browser can install the app and open it without its own bars (`display: standalone`). There is no
   service worker: Chrome asks for none, and the app is of no use without the computer. On a phone the page's
   frame is `position: fixed; inset: 0`, not a height in `dvh`, so its bottom bar follows what is visible.
+- **The app's icon** (`static/app-icon.svg`): a cube whose two front sides are an M. The PNGs are made from it with
+  `rsvg-convert -w SIZE app-icon.svg -o app-icon-SIZE.png`; the maskable one has `rx="0"`, as the phone cuts its
+  own shape. `topbar.js` has the cube inline. A changed icon needs new file names: installed apps keep the old one
+  for as long as its address is the same.
 - **Icons** (`static/icons.js`): the app's icons come from [Tabler Icons](https://tabler.io/icons)
   (MIT), vendored with only the icons used in `static/vendor/tabler-icons/` (its README gives the
   version and how to add one: copy the SVG, add its name to `icons.js`). `icon('eye')` returns

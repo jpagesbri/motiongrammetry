@@ -26,6 +26,11 @@ export const PAGES = [
 export const pageLabel = (id) => PAGES.find((p) => p.id === id).label;
 
 const REPO = 'https://github.com/jpagesbri/motiongrammetry';
+// The app's icon without its tile: app-icon.svg, cut to the cube.
+const MARK = `<svg class="mark" viewBox="100 86 312 318" aria-hidden="true">
+  <path fill="#5aa9ff" d="M256.0 94.0L403.2 179.0L256.0 264.0L108.8 179.0Z"/>
+  <path fill="#eef2fa" d="M108.8 195.0L256.0 280.0L256.0 354.8L161.8 300.4L161.8 395.6L108.8 365.0Z"/>
+  <path fill="#a9b6cc" d="M403.2 195.0L256.0 280.0L256.0 354.8L350.2 300.4L350.2 395.6L403.2 365.0Z"/></svg>`;
 const LAST = 'mg.scan';   // browser storage: the scan last opened on Scan or Edit, for Help and About
 const store = {
   get: () => { try { return localStorage.getItem(LAST); } catch { return null; } },
@@ -53,7 +58,7 @@ export function mountTopbar(id, hooks = {}) {
     ? `<a class="on" aria-current="page" title="${esc(p.title)}">${esc(p.label)}</a>`
     : `<a data-page="${p.id}" href="${p.href}${p.id === 'help' ? HELP_ANCHOR[id] || '' : ''}"` +
       `${p.id === 'help' || p.id === 'about' ? newTab : ''} title="${esc(p.title)}">${esc(p.label)}</a>`).join('');
-  bar.innerHTML = `<b>motiongrammetry</b>
+  bar.innerHTML = `${MARK}<b>motiongrammetry</b>
     <nav class="screens">${links}</nav>
     <span class="topstatus muted" id="topStatus"></span>
     <button class="scanchip none" id="topScan" aria-haspopup="dialog" aria-expanded="false" title="choose a scan, or make a new one"><span class="k">scan</span><span class="v" id="topScanName">choose…</span><span class="caret" aria-hidden="true">▾</span></button>
