@@ -176,7 +176,8 @@ Open http://127.0.0.1:8765. Click **SCAN** at the top right, choose **New scanâ€
   want.
 
 When it's done, the **Preview** tab shows the model and the keyframes and masks, and **Exportâ€¦**
-lets you pick what to take out and in which format. **Edit** opens the editor (Sculpt and Paint).
+lets you pick what to take out and in which format. Give the scan its real size there from one length you
+know, and **Find shapes** measures the flat faces, cylinders and spheres of a man-made object. **Edit** opens the editor (Sculpt and Paint).
 
 **Help** in the app is the full how-to: how to film, every screen and option, a worked example from
 video to print with screenshots, and what to do when something goes wrong.
@@ -187,6 +188,7 @@ The same pipeline runs from the command line:
 mg run capture.mp4 work/              # the whole pipeline
 mg check work/ --video capture.mp4    # what would fail, and why, without running anything
 mg check-cameras work/                # breaks in the camera path of the scan's SfM model
+mg shapes work/                       # flat faces, cylinders and spheres, measured
 mg logs work/ --list                  # what ran, how long it took, the warnings
 ```
 

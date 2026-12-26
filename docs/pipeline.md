@@ -29,6 +29,7 @@ video ──► frames ──► mask ──► poses ────────�
 | `mg clean` | **Silhouette carving** with the masks (removes floor/walls by visual-hull reasoning, tolerant to per-view mask mistakes), **support-plane removal** (desk/floor found by RANSAC on background points of the dense cloud, validated against the subject), floater removal (pieces measured against the one with the most faces, not the largest area: a misplaced camera leaves a few huge triangles; with `--no-masks` only that densest piece is kept, the subject or a scene's rooms), manifold repair, optional decimation. GLB is **gravity-aligned** (Y-up from the desk normal, else the mean camera up-vector) and centred. |
 | `mg texture` | OpenMVS texturing of the *cleaned* mesh → `textured.ply` + PNG. |
 | `mg export` | The files to take out (GLB, OBJ, PLY, the 3D print as STL / 3MF, the dense cloud, the COLMAP cameras), made when asked and reused until the scan changes (`exports.py`; the web UI's Export window). |
+| `mg shapes` | Not a step of the pipeline: finds the **flat faces, cylinders and spheres** of the finished mesh and measures them (`shapes.py`, `shapefit.py`; the web UI's Find shapes, see [below](#find-shapes)). |
 | `mg doctor` | Which backends are usable on this machine. |
 
 ## Command line
@@ -99,6 +100,37 @@ mg clean work --mesh work/splat/out/train/ours_30000/fuse_post.ply
 
 Whichever path, give the scan its real size afterwards from one known length: Preview → the size line in the Layers
 box (see [web-ui.md](web-ui.md)). It is kept in `scale.json`, and exports then use it (not the COLMAP cameras).
+
+## Find shapes
+
+`mg shapes work/` reads the scan's mesh (your edits when there are any, else the clean mesh) and writes `shapes/`: the
+result, with lengths in the reconstruction's units, and a label per face. It prints them in mm when the scan has a real size, else relative
+to the object's size taken as 100 u. `--tolerance` is how far from a shape its surface may be, in % of the object's size (default 0.4);
+`--json` prints the result as it is kept.
+
+How it works (`shapefit.py`, on Open3D, numpy and scipy):
+
+1. Normals come from a smoothed copy, and the faces are gathered into some 13,000 even cells.
+2. From seeds spread over the surface, the smoothest first, a plane, a cylinder and a sphere are fitted to a small patch and grown over the
+   connected cells that lie on them **and face the same way**, fitted again until they stop growing. The largest is kept, its cells are taken away, and so on.
+   There is no chance in it: the same mesh gives the same shapes.
+3. A curved shape has to be needed: an almost flat end is a plane and not a piece of a huge sphere, and a band of a sphere is a cylinder.
+4. Parts lying on one shape are joined, and each gets a last fit to the scan's own surface (least squares, `soft_l1`).
+5. Every face is then matched (within 1.5 × the tolerance and 27°), absorbed by a shape beside it (2.75 ×, 50°) or left over. Absorbed
+   faces don't change the fit.
+
+It was compared with RANSAC with fixed seeds, on a real scan of a small pump and on solids of known size with scan-like bumps and missing
+patches. Where both found a cylinder or sphere, their errors were alike (under 0.8% of the diameter with fine bumps, up to 1.2% with rough ones). But RANSAC took a tube's collar for a
+sphere, and on the pump its body's diameter moved by ±1.1% from seed to seed, against ±0.02% for growing when the mesh is
+turned, jittered or simplified. The pump's smallest shapes still come and go under such changes.
+
+- The **±** of a diameter is twice its spread when an eighth of the surface is left out in turn. On those solids the true diameter was within it 5 times in 6.
+  It says how well the scan pins the number down; a scan that is wrong as a whole, or a badly picked real size, is not in it.
+- **Does it suit the scan?** Any smooth surface can be cut into flat and round bits. A real face ends at an edge, so it takes about the
+  same area with a tolerance twice as wide; a bend goes on growing. Unless such steady shapes make up enough of the surface (48%, from 30% with a strict tolerance to 70% with a loose one), none are shown.
+  The limits come from one real pump, one real plant and a few made-up solids and blobs, so expect to meet scans they judge wrongly.
+  Shapes that are not steady are marked "less certain" in the list.
+- **Not found:** cones, rings and free forms (they are left over, or cut into bits), and small holes, roundings and threads, which are below a video scan's noise.
 
 ## Failures, warnings and logs
 

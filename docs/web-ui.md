@@ -381,6 +381,15 @@ mg ui --allow-host my-pc.example.ts.net   # also opened as that name (repeatable
   - A mesh made before the current cameras is in the earlier frame, at another scale (`made_before_cameras`): it can't be used to set the
     size, and its exports are not scaled and say so.
   - One panel at a time with the orientation tools; an orientation not saved yet keeps its panel open.
+- **Find shapes** (Preview → under the size line, or `/?open=shapes#scan`; on a phone, beside **Real size**): the flat faces, cylinders and spheres of a man-made
+  object with their measurements (`shapes.js`; how they are found: [pipeline.md](pipeline.md#find-shapes)). `POST /shapes` starts `mg shapes` as a process of its own
+  (`ShapeSearch`), beside the pipeline's runs: it only reads the mesh, so it is no stage and is not in Progress; it can be stopped, goes on when the panel or the page is
+  closed, and is refused while a run is using the scan. The panel polls `/shapes/job`.
+  - The colours are the same triangles drawn over the scan (`GET /shapes/surface`: the mesh with a label per face), so the layers stay as they were. A click on the model selects.
+  - Matched, absorbed and left over add up to the whole surface. Leftovers under 0.15% of it are counted together.
+  - A leftover's photos are the keyframes that see it with nothing in the way, best first and from different sides, with its outline. They need the cameras the mesh was made with.
+  - The result is outdated when the mesh it was made from changes, or when another becomes the one to look at (edits saved or deleted). It is then still listed, not drawn.
+  - Lengths are kept in the reconstruction's units and turned into mm when shown, so the real size changes the numbers alone.
 - **3D preview** (three.js): camera frusta, sparse points, dense cloud, raw / clean / textured
   mesh, all in one Y-up frame. The **Layers** box (top left, one fixed width whatever is open or
   ticked: long lines wrap inside it) holds, under the layer rows, a
