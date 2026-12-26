@@ -247,6 +247,13 @@ What this can't support:
   it off) and only disputed by the masks (background in at most half its views on average) is
   put back from the raw mesh. Real gaps, e.g. between arm and body, are background in most views
   and stay carved. Holes the raw mesh never had geometry for are not filled.
+- **Thin or separate parts are missed again and again** (ears, wheels), a little over the 15%, and are cut
+  off. Clean measures what 25% would bring back, attached to the subject, as a share of what is kept
+  (`gentler_gain`). From 12%, the app suggests **Carve gently**, if that is at least half of all the
+  doubtful parts attached to the subject (`gentler_share`). Of a stool under a shoe that some masks include,
+  most is still to come at 25% (12% of it is back); of a toy's wheels and ears, 76% is back. Tried on 7 scans,
+  only one of which had lost parts. The default stays: on the others a higher one brings back no part of the
+  subject, and from 35% pieces of the room.
 - **3D printing (`mg export WS print`, the Export window)** needs one closed, upright, real-size solid
   that balances, which a scan is not. The export makes one (Z-up, scaled to `--print-height` mm,
   bottom 2% flattened) and

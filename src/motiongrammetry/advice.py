@@ -75,6 +75,10 @@ SETTING_WORDS = {
 }
 DEFAULTS = {o.name: o.default for o in OPTIONS}
 
+GENTLER = 0.25  # the bg_tolerance suggested when clean cut off attached parts; clean.py measures its gain
+GENTLER_GAIN = 0.12  # ... and the gain (share of what is kept) from which it is suggested ...
+GENTLER_SHARE = 0.5  # when at least this share of the doubtful parts attached to the subject comes back with it
+
 
 def changes(apply: dict, ran: dict) -> list[dict]:
     """The settings an item changes, from what the stage last ran with to the new value, in words;
@@ -300,6 +304,13 @@ def advise(ws: Workspace, subject: str | None = None) -> list[dict]:
                       "background: carve more gently", {"bg_tolerance": 0.35}, ["clean", "texture"],
                       short="Subject partly carved away", line=f"{carved:.0%} removed where the masks were unsure.",
                       action="Carve gently", codes=["heavy-carving"], ran={"bg_tolerance": tol}))
+        elif c.get("gentler_gain", 0) >= GENTLER_GAIN and c.get("gentler_share", 0) >= GENTLER_SHARE and tol < GENTLER:
+            gain = c["gentler_gain"]
+            add(_item("clean", "fix", f"clean cut off parts the masks missed in some pictures: {gain:.0%} of what is left",
+                      "they are attached to the subject, so they are probably part of it (wheels, ears, thin parts): "
+                      "carve a little more gently", {"bg_tolerance": GENTLER}, ["clean", "texture"],
+                      short="Subject parts cut off", line=f"Carving gently would bring back {gain:.0%} more.",
+                      action="Carve gently", ran={"bg_tolerance": tol}))
         elif carved > 0.08 and unsure is not None and unsure < 0.3:
             add(_item("clean", "ok", f"background removed ({carved:.0%} of the raw mesh)",
                       "the masks agreed it was background", short="Background removed",

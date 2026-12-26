@@ -8,7 +8,7 @@ import open3d as o3d
 import pycolmap
 import pytest
 
-from motiongrammetry.clean import clean_mesh, restore_holes
+from motiongrammetry.clean import clean_mesh, gentler_gain, restore_holes
 from motiongrammetry.sfm import _loop_pairs
 from motiongrammetry.splat import _undistorted_masks
 from motiongrammetry.workspace import Workspace
@@ -89,6 +89,40 @@ def test_restore_holes_only_puts_back_small_enclosed_disputed_patches():
     assert n == 0
     out, n = restore_holes(t, v, carve, bg, max_area=0.0)
     assert n == 0 and (out == carve).all()
+
+
+def test_gentler_gain_counts_attached_parts_only():
+    body = o3d.geometry.TriangleMesh.create_sphere(0.5, 30)
+    stool = o3d.geometry.TriangleMesh.create_sphere(0.5, 30).translate((3, 0, 0))
+    mesh = body + stool
+    v, t = np.asarray(mesh.vertices), np.asarray(mesh.triangles)
+    ear, loose = v[:, 2] > 0.3, v[:, 0] > 2
+    ear &= ~loose
+    carve = ear | loose
+    assert gentler_gain(t, carve, loose) == 0, "a loose piece is not a part of the subject"
+    assert gentler_gain(t, carve, carve) == pytest.approx(ear.sum() / (~carve).sum())
+    assert gentler_gain(t, carve, np.zeros(len(v), bool)) == 0
+    assert gentler_gain(t, np.ones(len(v), bool), carve) == 0, "nothing kept, nothing to compare with"
+
+
+def test_clean_measures_the_parts_masks_miss_in_some_pictures(tmp_path):
+    """#86: a part missed in 1 picture of 5 is cut off at 15%; clean says how much 25% would bring back."""
+    rec = _orbit_reconstruction(20)
+    _sphere_masks(rec, tmp_path / "masks")
+    sphere = o3d.geometry.TriangleMesh.create_sphere(0.5, 30).translate((0, 0, 0.5))
+    o3d.io.write_triangle_mesh(str(tmp_path / "raw.ply"), sphere)
+    run = lambda **kw: clean_mesh(tmp_path / "raw.ply", tmp_path / "clean.ply", rec, tmp_path / "masks", **kw)
+    assert run()["gentler_gain"] == 0
+    for image in list(rec.images.values())[::5]:  # the top half is missing
+        path = tmp_path / "masks" / f"{image.name}.png"
+        m = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+        rows = np.flatnonzero(m.any(axis=1))
+        m[:rows.mean().astype(int)] = 0
+        cv2.imwrite(str(path), m)
+    cut = run()
+    assert cut["gentler_gain"] > 0.2 and cut["gentler_share"] == 1
+    whole = run(bg_tolerance=0.25)
+    assert whole["faces_out"] == len(sphere.triangles) and "gentler_gain" not in whole
 
 
 def test_carving_holes_from_bad_masks_are_filled_from_the_raw_mesh(tmp_path):
