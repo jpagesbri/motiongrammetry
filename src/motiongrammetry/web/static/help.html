@@ -341,6 +341,24 @@ real size: GLB in metres, the others in millimetres. The cameras (COLMAP) are ne
 comes out wrong, type its real length and press <b>Change size</b>. <b>Remove</b> forgets the size. Nothing is re-run and the meshes
 are not changed. <kbd>Esc</kbd> drops the points you just picked, then closes the panel. If you re-run sfm, the scan's scale changes:
 the line says the size is outdated and exports stop using it until you set it again. A duplicated scan starts without one.</p>
+<h3 id="shapes">Find shapes</h3>
+<p>For man-made objects: finds the <b>flat faces, cylinders and spheres</b> a scan is made of and measures them. In the <b>Layers</b> box, click
+<b>Find shapes</b>, then the button of the same name. It takes up to a minute; you can close the panel meanwhile. Your mesh is not changed.</p>
+<p>Each shape has its own colour on the model and a line in the list, with its size, its <b>fit error</b> (how far the scan typically is from it) and its share
+of the surface. Click a line, or the model, to pick one out. The <b>±</b> of a diameter is what the scan's roughness leaves open. These
+are measurements of the scan, <b>not a caliper's</b>. Lengths are in mm once the scan has its <a href="#size">real size</a>; without one they are in <b>u</b>, with the object's size
+taken as 100 u, and only angles and proportions mean something. You can set the real size later: the numbers change, and nothing has to be found again.</p>
+<table>
+  <tr><th>Of the surface</th><th>Meaning</th></tr>
+  <tr><td><b>Matched</b> by a shape</td><td>It lies on the shape, within the tolerance, and faces the same way.</td></tr>
+  <tr><td><b>Absorbed</b> into one nearby</td><td>Rougher or a little further off, so counted with the shape beside it. Paler on the model.</td></tr>
+  <tr><td><b>Left over</b></td><td>No shape explains it: a part with another form, damage, or noise. Orange on the model.</td></tr>
+</table>
+<p>Choose an area under <b>Left over</b> to see it outlined in the photos that show it best, which helps tell a real part from noise. Click the photo for the whole of it; <b>Open it</b> shows it in
+Frames &amp; masks (Photos on a phone).</p>
+<p><b>Tolerance</b> is how far from a shape its surface may be. Try <b>Loose</b> when a rough scan's faces come out in pieces, <b>Strict</b> when parts that differ are taken for one. The same scan and tolerance
+always give the same shapes. When the mesh changes, the panel says they are out of date: find them again. Plants, faces and figures are not made of such shapes, and the panel
+says so instead of listing any. Small holes, rounded edges and threads are lost in a video scan's noise.</p>
 <h3 id="frames">Preview: frames and masks</h3>
 <figure><img src="/help/frames.jpg" alt="The frame viewer" loading="lazy">
   <figcaption>A keyframe with its mask: the background veiled, the subject tinted. The bar at the bottom is the subject's

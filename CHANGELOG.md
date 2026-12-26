@@ -10,6 +10,13 @@ the image with that version, and the About page and `mg --version` show it.
 
 ## Unreleased
 
+- **Find shapes: what a man-made object is made of, measured** (#88, first part). In the Preview, **Find shapes** in the Layers box looks
+  for the flat faces, cylinders and spheres of the scan, colours them on the model and lists their measurements, each with its fit error, and
+  how they lie to each other (parallel, square, same axis). Lengths are in mm once the scan has its real size, else relative to the object's size;
+  setting the size later changes the numbers, with no new search. It says how much of the scan the shapes match, how much a nearby
+  shape absorbed and how far off it is, and what is left over, whose areas can be chosen one by one and seen in the photos.
+  A scan that shapes don't suit, such as a plant, is told so. The mesh is never changed, and the same scan gives the same shapes every time.
+  On a phone it is beside **Real size**; in a terminal, `mg shapes`.
 - **A scan can have its real size** (#87). In the Preview, click the new size line in the Layers box, then two points on the
   model, and type the distance between them. The line then shows the model's size in mm or m, two clicks measure any distance, and every
   export is at the real size, 3D prints included (GLB in metres, the others in millimetres; the COLMAP cameras are not scaled). A height typed
