@@ -30,6 +30,11 @@ the image with that version, and the About page and `mg --version` show it.
   If a side is missing or the pictures don't connect, it shows where from above and waits: **Film again** or **Build it
   anyway**. If there is too little to build from, it says why and what to do differently. It goes on with the phone locked
   or the page closed. Filming only one side, or an object that turns, is fine when you say so. Manual starts nothing by itself.
+- **Another video can fill a side that is missing** (#74). When the capture check finds a side missing, the phone offers **Film just
+  this side**; **Add a video** is also in a scan's menu, on the computer too. The computer places the cameras of all the videos
+  together. If they join, the scan has both and the check looks at all of it again; if not, it says so and the scan stays as it was,
+  with its model. **Videos** in the menu lists them and takes an added one out. On the command line: `mg frames VIDEO WORK --add`
+  and `mg mask WORK --keep`. Scans with one video work as before.
 - **The app can go on a phone's home screen**: **Add to Home screen** or **Install app** in the browser's
   menu gives it an icon, and from there it opens full screen, without the address bar (Help → *On a phone*).
 - **A new icon**: a cube whose two front sides are an M, on the home screen, in the browser's tab and beside the

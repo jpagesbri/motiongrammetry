@@ -269,6 +269,19 @@ mg ui --allow-host my-pc.example.ts.net   # also opened as that name (repeatable
   from it, and never during a run or with an unfinished upload. `/size` says what it frees: nothing when another scan
   has a hard link to it. Older duplicates that point to it get a link of their own first. `video_removed` in
   `meta.json` lets the first step say why it has no video.
+- **Several videos** (`web/videos.py`): the first is `video` in `meta.json` as always; the others are its `added`:
+  `{number, name, file, state}`. A scan with one video has no such key and nothing about it changed.
+  - **Adding one** is an upload with `"add": true`, which needs the cameras of the first one. The run after it, or `/run` with
+    `"join": true`, does keyframes, masks and cameras in `.ui/joining`, a workspace of its own with hard links to the scan's
+    pictures and masks. Only if [the videos join](pipeline.md#several-videos) do the results take the place of the scan's, by
+    renames written down first (`swap.json`), so an app killed half way finishes on its next start.
+  - **If they don't join, or the run fails or is stopped,** that folder goes and the scan is as it was. The job ends as `paused` with
+    the code `video-apart`; the video's `state` is `apart` (or still `new`), and the pages ask. Only one video can wait: the next
+    upload takes its place.
+  - **Take out** (`/video/take-out`) removes an added video, its pictures and masks; the cameras are then out of date.
+    The first one can only be replaced, which starts over without the added ones.
+  - **Remove the video** removes the stored files of all of them, and keeps every picture. Making the keyframes again reads the videos
+    that are there and keeps the pictures of the others.
 - **Manual** (Run tab) and the scan chooser: create a scan from a local video path or an upload, tick the stages to run,
   pick a preset, set basic or advanced options (generated from `options.py`), **Check** (pre-flight
   only), run and cancel (stages run as `mg` subprocesses). Shows the disk the depth maps will need.
@@ -406,7 +419,7 @@ A wrong *film it again* costs you time, a wrong *good* only processing. So what 
 | Film it again | under half of the pictures placed | the same limit as SfM's own gate; sped-up videos placed 0 to 13% |
 | Film it again | fewer than 20 keyframes | a judgement |
 | Film it again | the cameras cover under 15°, or sit on top of each other (not for an object that turned; the 15° not for a drone) | videos cut to a moment cover 8 to 9° |
-| A side is missing | 75° or more without a picture of the object, only for *All the way around* or no answer | complete orbits leave 5 to 20°, one 59°; cut ones 97° or more |
+| A side is missing (the phone offers to film just that side) | 75° or more without a picture of the object, only for *All the way around* or no answer | complete orbits leave 5 to 20°, one 59°; cut ones 97° or more |
 | The pictures don't connect | a jump in the camera path with at least 10% of the pictures on each side, and the path doesn't go on from where it was | a sped-up video had it; a few stray pictures are ignored (one real capture, one made) |
 | The object is often out of the picture | more than 25% of the pictures | a judgement: one real capture has 19% and passes |
 
