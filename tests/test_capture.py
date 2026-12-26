@@ -49,6 +49,8 @@ def arc(degrees, n=150):
     (measured(arc(5)), {"subject": "drone", "coverage": "partial"}, ("good", "good")),  # far away, a little is enough
     (measured(jumps=[70]), AROUND, ("gap", "break")),
     (measured(jumps=[70]), SIDE, ("gap", "break")),                       # broken however it was filmed
+    (measured(jumps=[70, 71]), AROUND, ("good", "good")),                 # one stray picture on the way
+    (measured(np.r_[arc(150, 70), arc(3, 5), 250 + arc(100, 70)], jumps=[69, 74]), SIDE, ("gap", "break")),
     (measured(jumps=[147]), AROUND, ("good", "good")),                    # one or two stray pictures at an end
     (measured(jumps=[2]), AROUND, ("good", "good")),
     (measured(path={"collapsed": True}), AROUND, ("again", "still")),
@@ -80,6 +82,7 @@ def test_the_gap_says_which_side_and_why():
 
 
 def test_nothing_to_build_from_is_not_offered():
+    assert capture.decide(measured([], n=140), AROUND)["text"].startswith("None of the 140 pictures could be placed.")
     v = capture.decide(measured(arc(20, 3), n=40), AROUND)
     assert v["verdict"] == "again" and not v["buildable"] and v["pictures"]
 

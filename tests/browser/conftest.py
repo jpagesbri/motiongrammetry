@@ -130,8 +130,11 @@ def app(mg_server):
     if mg_server.proc.poll() is not None:  # the test before killed it, and failed before starting it again
         mg_server.start()
     end = time.monotonic() + 30  # an upload from a phone starts a run: the last test's may still write in its scan
-    while any(w["job"] == "running" for w in json.loads(mg_server.get("/api/workspaces"))) and time.monotonic() < end:
+    while any(j := [w["job"] for w in json.loads(mg_server.get("/api/workspaces"))]) and "running" in j and time.monotonic() < end:
         time.sleep(0.1)
+    if any(j):  # the server remembers a scan's last run by its name, and the next scan can have the same one
+        mg_server.kill()
+        mg_server.start()
     mg_server.reset()
     return mg_server
 

@@ -103,7 +103,7 @@ def waiting(page, screen):
 
 def uploaded(page, screen):
     if screen == "phone":
-        expect(page.locator("#mpProgress")).to_have_attribute("data-now", "start")
+        expect(page.locator("#mpProgress")).to_have_attribute("data-now", "failed")  # it started by itself; these bytes are no video
     else:
         expect(page.locator("#topScanName")).to_have_text("walk")
         expect(page.locator("#asUse")).to_be_visible()
@@ -380,7 +380,7 @@ def test_removing_the_video_keeps_the_results_and_film_again_works(page, app, sc
     fits(page, "the first step without a video")
     menu(page, "Film it")
     page.locator("#mpFile").set_input_files(video)
-    expect(page.locator("#mpProgress")).to_have_attribute("data-now", "start")
+    expect(page.locator("#mpProgress")).to_have_attribute("data-now", "failed")  # it started by itself; these bytes are no video
     has(app, video, SCAN)
 
 
