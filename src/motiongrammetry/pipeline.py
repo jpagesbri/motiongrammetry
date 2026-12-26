@@ -36,16 +36,20 @@ log = logging.getLogger("motiongrammetry.pipeline")
 
 
 # ---- stage bodies ---------------------------------------------------------------------------
-def _frames(ws: Workspace, o: dict, video: str | None) -> dict:
-    from .frames import extract_keyframes
+def _frames(ws: Workspace, o: dict, video: str | dict | None) -> dict:
+    from .frames import extract_keyframes, extract_videos
 
+    if isinstance(video, dict):  # several videos: {number: file, or None to keep its keyframes}
+        return extract_videos({n: v and Path(v) for n, v in video.items()}, ws.frames, ws.load_manifest().get("frames"),
+                              o["num"], o["sample_fps"], o["max_side"], o["blur_reject"])
     return extract_keyframes(Path(video), ws.frames, o["num"], o["sample_fps"], o["max_side"], o["blur_reject"])
 
 
 def _mask(ws, o, video):
     from .mask import compute_masks
 
-    return compute_masks(ws.frame_paths(), ws.masks, o["mask_model"], o["mask_threshold"], o["mask_dilate"])
+    # masks_kept: the keyframes added to some that have their masks already (a second video)
+    return compute_masks(ws.frame_paths(), ws.masks, o["mask_model"], o["mask_threshold"], o["mask_dilate"], keep=bool(o.get("masks_kept")))
 
 
 def _sfm(ws, o, video):
@@ -180,7 +184,7 @@ def install_signal_handlers() -> None:
             signal.signal(sig, _cancel_signal)
 
 
-def run_stage(ws: Workspace, stage: str, o: dict, video: str | None = None, capture: bool = True) -> int:
+def run_stage(ws: Workspace, stage: str, o: dict, video: str | dict | None = None, capture: bool = True) -> int:
     if stage not in BODIES:
         raise ValueError(f"unknown stage {stage!r}")
     install_signal_handlers()
@@ -268,7 +272,7 @@ def _report(diags: list[Diag], kind: str) -> None:
         log.log(level, "%s %s: %s%s", kind, d.code, d.message, f" -- hint: {d.hint}" if d.hint else "")
 
 
-def run_pipeline(ws: Workspace, stages: list[str], o: dict, video: str | None = None) -> int:
+def run_pipeline(ws: Workspace, stages: list[str], o: dict, video: str | dict | None = None) -> int:
     stages = [s for s in STAGES if s in stages]
     for i, stage in enumerate(stages):
         rc = run_stage(ws, stage, o, video)

@@ -56,7 +56,9 @@ def compute_masks(
     model: str = "object",
     threshold: float = 0.5,
     dilate_px: int = 4,
+    keep: bool = False,
 ) -> dict:
+    """``keep``: the masks there are stay, only the frames without one are segmented."""
     try:
         from rembg import new_session, remove
     except ImportError as e:  # pragma: no cover - depends on optional extra
@@ -64,12 +66,17 @@ def compute_masks(
     from PIL import Image
 
     model_name, gpu = resolve_model(model), use_gpu()
-    log.info("segmenting %d frames with %s (%s)", len(frames), model_name, "GPU" if gpu else "CPU")
+    done = {f for f in frames if keep and load_mask(out_dir / f"{f.name}.png") is not None}
+    log.info("segmenting %d frames with %s (%s)%s", len(frames) - len(done), model_name, "GPU" if gpu else "CPU",
+             f", {len(done)} have their mask" if done else "")
     session = new_session(model_name, providers=["CUDAExecutionProvider", "CPUExecutionProvider"] if gpu else ["CPUExecutionProvider"])
     out_dir.mkdir(parents=True, exist_ok=True)
     coverage = []
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * dilate_px + 1,) * 2) if dilate_px > 0 else None
     for i, frame in enumerate(frames):
+        if frame in done:
+            coverage.append(float(load_mask(out_dir / f"{frame.name}.png").mean()))
+            continue
         with Image.open(frame) as img:
             rgb = img.convert("RGB")
         try:
