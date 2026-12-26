@@ -3,7 +3,7 @@
 // server's side, and what the requests mean, is in uploads.py.
 //
 //   await uploadNewScan(name, file, { created, progress, waiting })   a new scan from a video file
-//   await uploadVideo(name, file, { replace, instead, progress, waiting })   into a scan: starts, or continues
+//   await uploadVideo(name, file, { replace, add, instead, progress, waiting })   into a scan: starts, or continues
 //   stoppedText(upload), sameVideo(upload)                            an unfinished one, in words
 //
 // `progress(f)`: how much the computer has, 0-1. `waiting(on)`: the connection is lost, and it tries again
@@ -125,10 +125,11 @@ async function send(name, file, key, first, { progress, waiting }) {
 
 /** A video file into a scan. The same video as an upload that stopped there continues it; another one is refused
  *  (code 'other') unless `instead` is that upload's id. `replace`: the scan has a video already, and that is fine.
+ *  `add`: beside the videos it has (web/videos.py).
  *  `then()`: the run that the computer starts by itself once the video is there ({ stages, options, check }), or nothing. */
-export async function uploadVideo(name, file, { replace = false, instead, then, ...say } = {}) {
+export async function uploadVideo(name, file, { replace = false, add = false, instead, then, ...say } = {}) {
   const what = await describe(file);
-  await send(name, file, what.key, () => ask(`/api/workspaces/${enc(name)}/upload`, { ...what, replace, instead, then: then?.() }, true), say);
+  await send(name, file, what.key, () => ask(`/api/workspaces/${enc(name)}/upload`, { ...what, replace, add, instead, then: then?.() }, true), say);
 }
 
 /** A new scan from a video file: made together with its upload, so one that is refused creates nothing.

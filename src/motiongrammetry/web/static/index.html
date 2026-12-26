@@ -159,6 +159,7 @@
   .rep-pair .pic { aspect-ratio: 16 / 10; border-radius: 6px; background: var(--bg); border: 1px solid var(--line); overflow: hidden; display: grid; place-items: center; color: var(--muted); font-size: 12px; }
   .rep-pair .pic img { width: 100%; height: 100%; object-fit: cover; }
   .rep-pair figcaption { font-size: 12px; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #asExtra { margin-top: 10px; }
   .rep-arrow { color: var(--muted); font-size: 18px; }
   .btn.danger { color: var(--bad); }
   .btn.danger:hover { border-color: var(--bad); }
@@ -339,11 +340,11 @@
 <body>
 <div class="modal" id="repModal" hidden>
   <div class="win small">
-    <div class="win-head"><b>Replace the video</b><span class="muted" id="repScan"></span><button class="x" id="repClose" title="close (Esc)">✕</button></div>
+    <div class="win-head"><b id="repTitle">Replace the video</b><span class="muted" id="repScan"></span><button class="x" id="repClose" title="close (Esc)">✕</button></div>
     <div class="del-body">
       <div class="rep-pair">
         <figure><div class="pic" id="repOldPic"></div><figcaption><span class="muted">now</span> <b id="repOld"></b></figcaption></figure>
-        <span class="rep-arrow">→</span>
+        <span class="rep-arrow" id="repArrow">→</span>
         <figure><div class="pic" id="repNewPic"></div><figcaption><span class="muted">new</span> <b id="repNew"></b></figcaption></figure>
       </div>
       <p id="repText"></p>
@@ -473,7 +474,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { projection } from '/projection.js';
 import { navigation } from '/navigation.js';
 import { mountTopbar, setScan, updateScans, thumbUrl, pageLabel as topPageLabel } from '/topbar.js';
-import { openDiscard } from '/scanchooser.js';
+import { openDiscard, openVideos, waitingVideo, addLocked, aVideo } from '/scanchooser.js';
 import { checkUpload, uploadVideo, uploadNewScan, finishUpload, stoppedText, sameVideo, keptUntil, isWhole, removedText } from '/upload.js';
 import { modeControl } from '/modes.js';
 import { openExport, exportHooks } from '/export.js';
@@ -498,7 +499,9 @@ mountTopbar('scan', {
     title: w.upload.active ? 'it is arriving now, from this or another page' : `choose ${sameVideo(w.upload)} again: it goes on from where it stopped` }
     : { id: 'video', label: w.video ? 'Replace the video…' : 'Upload a video…', run: () => chooseVideo(w.name),
     title: w.video ? `upload another video into ${w.name}: you are asked first, and its keyframes and every step after them need running again`
-      : `upload a video file into ${w.name}` }],
+      : `upload a video file into ${w.name}` },
+    ...(w.video || w.stages?.sfm ? [{ id: 'add-video', label: 'Add a video…', disabled: !!addLocked(w), run: () => chooseVideo(w.name, false, true),
+      title: addLocked(w) || 'another video of the same object, for a side that is missing: it is added if it joins what is there' }] : [])],
 });
 // The page's help (pagehelp.js): the ? button and key, about what is shown now (both in side by side)
 pageHelp('scan', () => [
@@ -1782,7 +1785,10 @@ function asStart(main) {
         : isWhole(up) ? `All of ${esc(sameVideo(up))} is here: press Continue to use it.` : `Choose <b style="display:inline">${esc(sameVideo(up))}</b> again and it goes on from there. What has arrived is kept for ${keptUntil(up)}.`}
       ${here || up.active ? '' : '<div class="btns"><button class="btn primary" id="asResume">Continue the upload…</button><button class="btn" id="asDiscard">Discard…</button></div>'}</div>` : ''}
     ${gone ? `<div class="as-advice"><b>${esc(current)}</b>${esc(removedText(gone))}</div>` : ''}
-    ${has ? `<div class="as-advice ok"><b>${esc(current)}</b>${wsState.meta.video ? `video: ${esc(String(wsState.meta.video).split('/').pop())}` : `its video (${esc(was)}) was removed; the keyframes and what was made from them are here`}</div>
+    ${has ? `<div class="as-advice ok"><b>${esc(current)}</b>${wsState.videos?.length > 1 ? `videos: ${wsState.videos.filter((v) => v.state === 'in').map((v) => `${esc(v.name)} (${esc(aVideo(v))})`).join(', ')}` : wsState.meta.video ? `video: ${esc(String(wsState.meta.video).split('/').pop())}` : `its video (${esc(was)}) was removed; the keyframes and what was made from them are here`}</div>
+      ${waitingVideo(wsState) ? `<div class="as-advice fix" id="asExtra"><b>${esc(waitingVideo(wsState).name)} ${waitingVideo(wsState).state === 'apart' ? "doesn't join the others" : 'is not added yet'}</b>${waitingVideo(wsState).state === 'apart'
+        ? 'It has too little in common with them, so this scan is as it was. Film it again, so that it starts and ends where you filmed before, from the same distance.' : 'It is on the computer. Adding it makes keyframes and masks for it and places the cameras of all the videos together.'}
+        <div class="btns"><button class="btn ${waitingVideo(wsState).state === 'apart' ? '' : 'primary'}" id="asJoin" ${jobSnap?.status === 'running' ? 'disabled' : ''}>${waitingVideo(wsState).state === 'apart' ? 'Try again' : 'Add it'}</button><button class="btn" id="asLeave" ${jobSnap?.status === 'running' ? 'disabled' : ''}>Take it out…</button></div></div>` : ''}
       <div class="btns"><button class="btn primary" id="asUse">${runMode === 'assisted' ? 'Continue with this scan' : 'Next: what you filmed'}</button></div>
       <p class="muted" style="margin-top:14px">or start a new scan:</p>` : up ? '<p class="muted" style="margin-top:14px">or start a new scan:</p>' : ''}
     <label class="row" style="max-width:420px">Name <input type="text" id="asName" placeholder="my-scan" style="width:220px"></label>
@@ -1791,6 +1797,8 @@ function asStart(main) {
   $('asResume')?.addEventListener('click', () => continueUpload({ name: current, upload: up }));
   $('asDiscard')?.addEventListener('click', () => openDiscard({ name: current, upload: up }));
   $('asUse')?.addEventListener('click', () => goPage('subject'));
+  $('asJoin')?.addEventListener('click', () => runStages(JOIN_STAGES, false, true).catch((e) => { $('runErr').textContent = $('asErr').textContent = e.message; }));
+  $('asLeave')?.addEventListener('click', () => openVideos({ ...(scans.find((w) => w.name === current) || {}), name: current, videos: wsState.videos }));
   $('asFile').addEventListener('change', async () => {
     const file = $('asFile').files[0]; if (!file) return;
     const name = ($('asName').value.trim() || file.name.replace(/\.[^.]+$/, '')).replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 60);
@@ -1851,7 +1859,7 @@ async function asSubject(main) {
   }
   $('asNext').addEventListener('click', () => goPage('frames'));
 }
-async function runStages(stages, ask = runMode === 'assisted') {
+async function runStages(stages, ask = runMode === 'assisted', join = undefined) {  // join: with the video that waits to be added
   $('runErr').textContent = ''; $('checkOut').innerHTML = ''; $('rerunInfo').textContent = '';
   // Assisted stops after a step whose warnings need a choice (SfM's camera path), instead of
   // building the next steps on top of it; Manual runs every ticked step, as asked. (`ask`: the
@@ -1860,9 +1868,9 @@ async function runStages(stages, ask = runMode === 'assisted') {
   const pause_on = ask ? asChoices.pause_on : [];
   // On a phone the capture is judged once the cameras are placed, and the computer decides whether to go on
   const check = ask && phone.on && stages.includes('sfm') && stages.at(-1) !== 'sfm' ? { subject: AS.subject, coverage: AS.coverage } : undefined;
-  await api(`/api/workspaces/${current}/run`, { method: 'POST', body: JSON.stringify({ stages, options: runOptions(), pause_on, check }) });
+  await api(`/api/workspaces/${current}/run`, { method: 'POST', body: JSON.stringify({ stages, options: runOptions(), pause_on, check, join }) });
   liveTracks = {}; trackState = { stage: null }; trackSince = 0; stepsClosed.clear(); setLogMode('live'); lastFailure = null;
-  jobSnap = { status: 'running', checking: !!check, current: stages[0], stages: Object.fromEntries(stages.map((s, i) => [s, { status: i ? 'queued' : 'running' }])) };
+  jobSnap = { status: 'running', checking: !!check, joining: !!join, current: stages[0], stages: Object.fromEntries(stages.map((s, i) => [s, { status: i ? 'queued' : 'running' }])) };
   AS.waiting = stages; AS.cpStopped = null; renderRun();
 }
 const asRun = runStages;
@@ -2090,6 +2098,7 @@ function asDone(main) {
 }
 async function asRefresh() {  // from the poller when a step starts or ends
   if (!current) return;
+  const apart = jobSnap?.paused?.codes?.includes('video-apart');  // the added video doesn't join: the first page says so
   if (AS.waiting && jobSnap?.status !== 'running') {
     const ran = AS.waiting; AS.waiting = null;
     await loadAdvice();
@@ -2099,11 +2108,11 @@ async function asRefresh() {  // from the poller when a step starts or ends
       const failed = jobSnap?.status && !RUN_OK.includes(jobSnap.status);
       $('runPip').hidden = false; $('runPip').classList.toggle('bad', !!failed);
       const paused = jobSnap?.paused;
-      toast(paused ? `<b>${esc(AS_INFO[paused.stage]?.[0] || paused.stage)}</b> stopped to ask you something before going on`
+      toast(apart ? 'The new video <b>does not join</b> the others: the scan is as it was' : paused ? `<b>${esc(AS_INFO[paused.stage]?.[0] || paused.stage)}</b> stopped to ask you something before going on`
         : `<b>${esc(AS_INFO[st]?.[0] || st)}</b> ${failed ? 'did not finish' : 'finished'}${fixes ? ` · ${fixes} suggestion${fixes > 1 ? 's' : ''}` : ''}`,
-      () => { showG('run'); goPage(paused ? paused.stage : st); });
+      () => { showG('run'); goPage(apart ? 'start' : paused ? paused.stage : st); });
     } else if (runMode === 'assisted' && jobSnap?.paused && ran.includes(curPage())) {
-      AS.step = jobSnap.paused.stage;  // stopped there to ask: show its question (asked from the masks, say)
+      AS.step = apart ? 'start' : jobSnap.paused.stage;  // stopped there to ask: show its question (asked from the masks, say)
     } else if (runMode === 'assisted' && ran.includes(curPage())) { /* stay: the result shows here */ }
   }
   renderRun();
@@ -2727,8 +2736,8 @@ async function poll() {
 // file is chosen first (the browser only opens the picker straight from the click), then the scan
 // is selected and, when it has a video already, you are asked before it is replaced. New scans,
 // with or without a video, are made by the chooser's New scan….
-let uploadTo = null, goingOn = false;
-function chooseVideo(name, on = false) { uploadTo = name; goingOn = on; $('upload').click(); }
+let uploadTo = null, goingOn = false, addingTo = false;
+function chooseVideo(name, on = false, add = false) { uploadTo = name; goingOn = on; addingTo = add; $('upload').click(); }
 function upToast(html, close) {
   const t = $('toast'); clearTimeout(toastTimer);
   t.innerHTML = `<span>${html}</span>${close ? '<a class="muted" id="toastX">✕</a>' : ''}`; t.hidden = false;
@@ -2741,6 +2750,10 @@ $('upload').addEventListener('change', async () => {
     await checkUpload(file, name);
     if (name !== current) await select(name);
     let replace = false;
+    if (addingTo) {
+      if (!(await askReplace(name, String(wsState?.meta?.video || wsState?.meta?.video_removed || ''), file, true))) return;
+      return await sendInto(name, file, { add: true, then: () => ({ stages: JOIN_STAGES, options: runOptions() }) });
+    }
     if (wsState?.meta?.video) {
       if (!(await askReplace(name, String(wsState.meta.video), file))) return;
       replace = true;
@@ -2748,6 +2761,7 @@ $('upload').addEventListener('change', async () => {
     await sendInto(name, file, { replace });
   } catch (e) { upToast(`Upload into <b>${esc(name)}</b> failed: ${esc(e.message)}`, true); } finally { $('upload').value = ''; }
 });
+const JOIN_STAGES = ['frames', 'mask', 'sfm'];  // what adding a video runs: whether it joins is known after them
 async function sendInto(name, file, opts = {}) {
   let f = 0, wait = false;
   const say = () => upToast(wait ? `Waiting for the connection: <b>${esc(file.name)}</b> goes on by itself (${Math.round(f * 100)}% is there). ${KEEP_OPEN}`
@@ -2791,15 +2805,18 @@ function videoFrame(file) {  // a picture from the chosen file, or null if the b
   });
 }
 let repAnswer = null;
-function askReplace(name, now, file) {
+function askReplace(name, now, file, add = false) {
   const pic = (el, src, alt) => { el.innerHTML = src ? `<img alt="${esc(alt)}" src="${src}">` : 'no picture'; };
   $('repScan').textContent = '· ' + name;
+  $('repTitle').textContent = $('repGo').textContent = add ? 'Add the video' : 'Replace the video'; $('repArrow').textContent = add ? '+' : '→';
   $('repOld').textContent = now.split('/').pop(); $('repNew').textContent = file.name;
   pic($('repOldPic'), wsState?.frames?.length ? `/api/workspaces/${encodeURIComponent(name)}/thumb/frames/${encodeURIComponent(wsState.frames[0])}` : null, 'the current video');
   $('repNewPic').textContent = 'reading…';
   videoFrame(file).then((src) => { if (!$('repModal').hidden) pic($('repNewPic'), src, 'the new video'); });
   const uploaded = now.includes(`/${name}/.ui/`);
-  $('repText').innerHTML = `From now on <b>${esc(name)}</b> is made from the new video: its keyframes and every step after them`
+  $('repText').innerHTML = add ? `The keyframes, masks and cameras of both are worked out together. If the new video joins, it becomes part of <b>${esc(name)}</b>,`
+      + ` and the steps after the cameras need running again. If not, nothing changes. It joins best if it starts and ends where the other one filmed too, from the same distance, and the object was not moved.`
+    : `From now on <b>${esc(name)}</b> is made from the new video: its keyframes and every step after them`
     + ` need running again.${uploaded ? ' The uploaded video it replaces is deleted.' : ' The video it used stays where it is on disk.'}`;
   $('repModal').hidden = false; $('repGo').focus();
   return new Promise((ok) => { repAnswer = ok; });
@@ -2859,7 +2876,7 @@ mobile = phoneScan({
   onPhone: () => phone.on, tapModel, showLayer, switchLayer, setDisplay, layerOn, orient: () => $('orientBtn').click(),
   get display() { return display; }, get orientDirty() { return OR.dirty; },
   photo: { FV, flags: fvFlags, draw: fvDraw, step: fvStep, beside: fvBeside, geom: fvGeom, zoomAt: fvZoomAt },
-  runStages: (stages) => runStages(stages, true), options: runOptions, modeOf: modeFor,
+  runStages: (stages, join) => runStages(stages, true, join), options: runOptions, modeOf: modeFor,
   choose(key, v) { AS[key] = v; asApplyChoices(); renderRun(); },
   elapsed(st) {  // seconds a running step has taken, on the server's clock when its log says when it started
     const t0 = liveTracks[st]?.steps.find((s) => s.t0 != null)?.t0, j = jobSnap?.stages?.[st];

@@ -152,6 +152,39 @@ function showCard(b) {  // a bigger picture and the details, beside the list
 /** Why a scan's uploaded video can't be removed now, or ''. */
 export const videoLocked = (w) => (w.job === 'running' ? 'stop the run first' : w.upload ? 'finish or discard the upload first'
   : !w.stages?.frames || w.new_video ? 'no keyframes were made from it yet' : '');
+const stored = (w) => (w.videos || []).filter((v) => v.size && v.state === 'in').length;
+
+// ---------------------------------------------------------------- a scan's videos, more than one (web/videos.py)
+/** The one that was uploaded to be added, and is not part of the scan (yet). */
+export const waitingVideo = (w) => w?.videos?.find((v) => v.state !== 'in');
+/** Why another video can't be added now, or ''. */
+export const addLocked = (w) => (w.job === 'running' ? 'stop the run first' : w.upload ? 'finish or discard the upload first'
+  : !w.stages?.sfm || w.new_video ? 'place the cameras of the first one before' : '');
+/** One video, in a line. */
+export const aVideo = (v) => [v.state === 'in' ? `${v.pictures} picture${v.pictures === 1 ? '' : 's'}` : v.state === 'apart' ? "doesn't join the others" : 'not added yet',
+  v.size ? size(v.size) : v.gone ? 'removed, its pictures stay' : ''].filter(Boolean).join(' · ');
+/** What taking an added video out does. HTML. */
+export const takeOutText = (v) => (v.state === 'in' ? `<b>${esc(v.name)}</b> and its ${v.pictures} pictures leave the scan. The cameras then have to be placed again without them, and the model made again.`
+  : `<b>${esc(v.name)}</b> is deleted from the computer. It never became part of the scan, which stays as it is.`);
+export const takeOut = (name, number) => post(`/api/workspaces/${enc(name)}/video/take-out`, { number });
+export function openVideos(w) {
+  const $ = openModal('Videos', w.name, `<div class="sc-vids">${w.videos.map((v) => `<div class="sc-vid"><div><b>${esc(v.name)}</b><span class="muted">${esc(aVideo(v))}</span></div>
+      ${v.number > 1 ? `<button class="sc-btn" data-out="${v.number}" ${w.job === 'running' ? 'disabled title="stop the run first"' : ''}>Take out…</button>` : '<span class="muted">the first</span>'}</div>`).join('')}</div>
+    <p id="scOutText" hidden></p><div class="sc-btns"><button class="sc-btn danger-solid" id="scOutGo" hidden>Take it out</button><button class="sc-btn" data-cancel>Close</button></div>
+    <div class="sc-err" id="scErr"></div>`);
+  let out = null;
+  modal.querySelectorAll('[data-out]').forEach((b) => b.addEventListener('click', () => {
+    out = w.videos.find((v) => v.number === +b.dataset.out);
+    $('#scOutText').innerHTML = takeOutText(out); $('#scOutText').hidden = $('#scOutGo').hidden = false; $('#scOutGo').focus();
+  }));
+  modal.querySelector('.sc-win [data-cancel]').focus();
+  $('#scOutGo').addEventListener('click', async () => {
+    $('#scOutGo').disabled = true; $('#scErr').textContent = ''; busy(true);
+    try { await takeOut(w.name, out.number); busy(false); closeModal(); await refresh(); hooks.changed(w.name); }
+    catch (e) { busy(false); if ($('#scErr')) { $('#scErr').textContent = e.message; $('#scOutGo').disabled = false; } }
+  });
+}
+
 /** What a scan's menu offers: the page's own actions, then Duplicate, its video and Delete. */
 export function scanItems(w) {
   const locked = videoLocked(w);
@@ -161,7 +194,8 @@ export function scanItems(w) {
     { id: 'duplicate', label: 'Duplicate…', title: w.stages?.frames ? 'a copy with the same keyframes and masks, to try other settings or VGGT without touching this one'
       : 'make the keyframes first: a copy starts from them', disabled: !w.stages?.frames, run: () => openDuplicate(w) },
     { sep: true },
-    ...(w.video_size ? [{ id: 'remove-video', label: `Remove the video… (${size(w.video_size)})`, disabled: !!locked, run: () => openRemoveVideo(w),
+    ...(w.videos?.length > 1 ? [{ id: 'videos', label: `Videos… (${w.videos.length})`, run: () => openVideos(w), title: 'the videos this scan is made from: take an added one out' }] : []),
+    ...(w.video_size ? [{ id: 'remove-video', label: `Remove the video${stored(w) > 1 ? 's' : ''}… (${size(w.video_size)})`, disabled: !!locked, run: () => openRemoveVideo(w),
       title: locked || 'free its space: the keyframes and everything made from them stay' }] : []),
     { id: 'delete', label: 'Delete…', danger: true, title: "remove this scan's folder and everything made from it", run: () => openDelete(w) }];
 }
@@ -320,6 +354,10 @@ function openDuplicate(w) {
 /** What removing a scan's video frees and what is lost, from the server's answer to /size. HTML. */
 export function removeVideoText(z) {
   const v = z.video, also = v.also_in.map((n) => `<b>${esc(n)}</b>`).join(', ');
+  if (v.names?.length > 1) return `The <b>${v.names.length} videos</b> are <b>${size(v.bytes)}</b> of the ${size(z.bytes)} this scan holds. Removing them frees `
+    + (v.frees ? `${v.frees_exact ? '' : 'about '}<b>${size(v.frees)}</b> of disk space.` : '<b>nothing</b> now: another copy on the disk shares them.')
+    + `<br><br>The keyframes of all of them and everything made from them stay. What you lose: making the keyframes again with other options, or adding more
+      from these videos later. Keep the originals if you may want that.`;
   return `<b>${esc(v.name)}</b> is <b>${size(v.bytes)}</b> of the ${size(z.bytes)} this scan holds. Removing it frees `
     + (v.frees ? `${v.frees_exact ? '' : 'about '}<b>${size(v.frees)}</b> of disk space.`
       : also ? `<b>nothing</b> now: ${also} ${v.also_in.length === 1 ? 'has' : 'have'} the same video, and ${v.also_in.length === 1 ? 'keeps' : 'keep'} it.`
