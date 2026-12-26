@@ -97,6 +97,9 @@ mg clean work --mesh work/splat/out/train/ours_30000/fuse_post.ply
 | robustness | needs texture + sharp frames | very robust | robust, needs good poses |
 | scale | arbitrary (SfM) | arbitrary | from SfM |
 
+Whichever path, give the scan its real size afterwards from one known length: Preview → the size line in the Layers
+box (see [web-ui.md](web-ui.md)). It is kept in `scale.json`, and exports then use it (not the COLMAP cameras).
+
 ## Failures, warnings and logs
 
 Every stage (`mg <stage>`, `mg run`, or the UI) runs through one wrapper (`pipeline.py`):
@@ -255,7 +258,7 @@ What this can't support:
   only one of which had lost parts. The default stays: on the others a higher one brings back no part of the
   subject, and from 35% pieces of the room.
 - **3D printing (`mg export WS print`, the Export window)** needs one closed, upright, real-size solid
-  that balances, which a scan is not. The export makes one (Z-up, scaled to `--print-height` mm,
+  that balances, which a scan is not. The export makes one (Z-up, at the scan's real size when one is set, else scaled to `--print-height` mm,
   bottom 2% flattened) and
   rebuilds it on a ~0.3 mm voxel grid: inside is what a flood fill from outside cannot reach, so
   surfaces that cross each other (a lid cutting through the scan made 2,483 crossings on a

@@ -676,7 +676,8 @@ def solidify(v: np.ndarray, f: np.ndarray, pitch: float = 0.3, min_wall: float =
     info: dict = {}
     occ = np.argwhere(sdf < 0)
     if not len(occ):
-        raise RuntimeError("nothing solid left to print")
+        raise RuntimeError("nothing solid left to print: at this size its walls are too thin (give the print another height, "
+                           "or a thicker shell or minimum wall)")
     com = lo + occ.mean(0) * pitch
     k0 = occ[:, 2].min()
     foot = lo[:2] + np.argwhere((sdf < 0)[:, :, min(k0 + 1, dims[2] - 1)]) * pitch
@@ -762,7 +763,7 @@ def print_report(mesh, lid_share: float, info: dict, min_wall: float, mode: str,
 def print_mesh(mesh_path: Path, transform: np.ndarray | None, height_mm: float = 100.0,
                base: float = 0.02, min_island: float = 0.25, mode: str = "auto", min_wall: float = 0.8,
                stand: str = "auto", shell: float = 3.0, pitch: float | None = None,
-               outward: bool | None = None, shell_side: str = "inward"):
+               outward: bool | None = None, shell_side: str = "inward", mm_per_unit: float | None = None):
     """A printable mesh for slicers, from the clean mesh (SfM frame): Z-up, in millimetres,
     one closed solid without self-intersections. Returns (trimesh, report).
 
@@ -770,6 +771,8 @@ def print_mesh(mesh_path: Path, transform: np.ndarray | None, height_mm: float =
     in solid mode holes are capped (lids); the mesh is turned upright with ``transform`` (SfM ->
     Y-up, as for the GLB) and then Z-up, the bottom ``base`` fraction flattened so it stands,
     scaled to ``height_mm`` and rebuilt by ``solidify`` (which also adds a stand if needed).
+    ``mm_per_unit``, the scan's real size, replaces ``height_mm``: every measure is then true, so
+    nothing is stretched back to a height: the flattened base is missing from it, a stand adds to it.
     """
     import trimesh
 
@@ -803,13 +806,16 @@ def print_mesh(mesh_path: Path, transform: np.ndarray | None, height_mm: float =
     if chosen == "solid":
         v[:, 2] = np.maximum(v[:, 2], z0 + base * (z1 - z0))
     v[:, 2] -= v[:, 2].min()
+    if mm_per_unit is not None:
+        height_mm = mm_per_unit * v[:, 2].max()
     v *= height_mm / v[:, 2].max()
     v[:, :2] -= (v[:, :2].min(0) + v[:, :2].max(0)) / 2  # centred on the build plate
     if pitch is None:  # ~330 voxels over the height, at most 25M voxels for wide subjects
         span = np.ptp(v, 0) + 2 * (max(min_wall, shell) + 1)
         pitch = max(0.15, height_mm / 330, float(np.prod(span) / 25e6) ** (1 / 3))
     vs, fs, info = solidify(v, f, pitch, min_wall, chosen, shell, stand, outward=outward, shell_side=shell_side)
-    vs *= height_mm / vs[:, 2].max()  # thickening adds a fraction of a mm: keep the asked height
+    if mm_per_unit is None:
+        vs *= height_mm / vs[:, 2].max()  # thickening adds a fraction of a mm: keep the asked height
     vs[:, :2] -= (vs[:, :2].min(0) + vs[:, :2].max(0)) / 2
     out = trimesh.Trimesh(vs, fs, process=False)
     report = print_report(out, lid_share, info, min_wall, chosen, stand)
@@ -817,6 +823,10 @@ def print_mesh(mesh_path: Path, transform: np.ndarray | None, height_mm: float =
         report.insert(0, {"level": "info", "code": "print-shell", "message": f"printed as a {shell:g} mm shell of "
                           f"what was scanned: closing it would have invented {lid_share:.0%} of the surface",
                           "hint": "print_mode solid to close it anyway (smooth lids over the unseen parts)"})
+    if mm_per_unit is not None and chosen == "solid" and base > 0:
+        report.append({"level": "info", "code": "print-base", "message": f"real size, except for the bottom "
+                       f"{base * mm_per_unit * (z1 - z0):.1f} mm, flattened so it stands",
+                       "hint": "Flat base 0 (print_base) keeps the whole height"})
     return out, {"mode": chosen, "lid_share": round(lid_share, 3), **info, "issues": report}
 
 

@@ -50,6 +50,7 @@ export const VIEWS = {
     '<b>View options</b> (in Layers, click to open): <b>Point size</b>, while sparse points or the dense cloud show, and <b>Highlight holes</b>, which draws every opening in orange (a blue <i>holes</i> on the folded line says it is on).',
     'The view cube (bottom left): click a face to look straight at it. <b>Persp / Ortho</b> (<kbd>5</kbd>) switches the projection.',
     'The orientation button (at the right of the spheres) sets which way is up and where the origin is; every export uses it.',
+    'The size line (above View options) opens <b>Real size</b>: click two points whose distance you know and type it. Sizes and exports are then real, and two clicks there measure.',
   ] },
   'scan-frames': { page: 'scan', label: 'Preview · Frames & masks', more: '#frames', items: [
     '<b>Photo</b>, <b>Overlay</b>, <b>Compare</b>, <b>Side by side</b>, <b>Mask</b>: how the keyframe and its mask are shown.',

@@ -115,7 +115,22 @@
   .or-grid .btn { padding: 4px 6px; }
   .orient .or-save { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 10px; }
   .orient .btn.armed { border-color: var(--warn); color: var(--warn); }
-  .view.picking canvas { cursor: crosshair; }
+  .view.picking canvas, .view.measuring canvas { cursor: crosshair; }
+  /* the model's size, a line of the Layers box, and the Real size panel it opens */
+  .sizeline { display: flex; align-items: center; gap: 6px; width: 100%; margin-top: 6px; padding: 6px 0 0; border: 0; border-top: 1px solid var(--line);
+    background: none; color: var(--muted); font: inherit; font-size: 11px; line-height: 1.35; text-align: left; cursor: pointer; }
+  .sizeline[hidden] { display: none; }
+  .sizeline .icon { width: 14px; height: 14px; flex: none; }
+  .sizeline span { min-width: 0; overflow-wrap: anywhere; }
+  .sizeline.set { color: var(--text); } .sizeline.old { color: var(--warn); }
+  .sizeline:hover, .sizeline.on { color: var(--accent); }
+  .sizeline:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+  .sz-form { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+  .sz-form input { flex: 1; min-width: 0; width: 0; }
+  .sz-form select { width: auto; }
+  .sz-dist { margin-top: 10px; font-size: 15px; font-variant-numeric: tabular-nums; }
+  .sz-dist:empty, .sz-warn:empty { display: none; }
+  .sz-warn { margin-top: 6px; font-size: 12px; color: var(--warn); }
   .as-place { display: grid; grid-template-columns: minmax(0, 1fr) 250px; gap: 12px; height: min(52vh, 440px); margin: 10px 0; }
   .as-place .slot { position: relative; min-height: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--bg); }
   .as-place .slot .view { position: absolute; inset: 0; }
@@ -404,6 +419,7 @@
             <div class="overlay">
               <div class="layers" id="layers">
                 <div id="layerRows"></div>
+                <button type="button" class="sizeline" id="sizeBtn" hidden></button>
                 <div id="vsParts" hidden>  <!-- moved into View options and the sphere row (viewsettings.js) -->
                   <label id="ptRow" hidden title="the size of the sparse points and the dense cloud (← → when focused)">Point size <input type="range" id="ptSize" min="0.3" max="4" step="0.1" value="1" aria-label="point size"><span class="val" id="ptVal">1.0×</span></label>
                   <button type="button" class="btn ibtn" id="orientBtn" title="Orientation &amp; origin: set which way is up and where the origin is, for every export and for printing" aria-label="Orientation and origin"></button>
@@ -413,8 +429,22 @@
             <div class="loading" id="loading">loading…</div>
             <div class="stats" id="stats"></div>
           </main>
-          <div class="pvside" id="pvSide" hidden>  <!-- only while orienting -->
+          <div class="pvside" id="pvSide" hidden>  <!-- only while orienting or setting the real size -->
             <section id="orientHome" hidden></section>
+            <section id="sizeHome" hidden>
+              <div class="orient" id="sizePanel">
+                <h2>Real size <span class="muted" id="szState"></span></h2>
+                <div class="pghint" id="szHelp"></div>
+                <div class="sz-dist" id="szDist" aria-live="polite"></div>
+                <div class="sz-warn" id="szWarn"></div>
+                <form class="sz-form" id="szForm"><label for="szLen">Length</label><input type="number" id="szLen" min="0" step="any" inputmode="decimal" autocomplete="off">
+                  <select id="szUnit" aria-label="unit"><option value="mm">mm</option><option value="cm">cm</option><option value="m">m</option><option value="in">inches</option></select></form>
+                <div class="btns or-save"><button class="btn primary" type="submit" form="szForm" id="szSet">Set size</button>
+                  <button class="btn" id="szRemove" title="forget the real size: exports go back to the scan's own scale">Remove</button>
+                  <button class="btn" id="szClose">Close</button></div>
+                <div class="muted" id="szMsg" style="font-size:12px;margin-top:6px" aria-live="polite"></div>
+              </div>
+            </section>
           </div>
           <div class="film" id="film" tabindex="-1">
             <div class="film-head">
@@ -733,6 +763,7 @@ function cameraAt(e) {
 }
 function tapModel(e) {  // on a phone (phoneviews.js): the floor being chosen, or a camera, which opens its photo
   if (OR.picking) return floorAt(e);
+  if (SZ.open) return sizePick(e);
   const i = OR.active ? -1 : cameraAt(e), k = i < 0 ? -1 : wsState.frames.indexOf(camData[i].name);
   if (k >= 0) { highlightCamera(i); openFrame(k); }
 }
@@ -800,7 +831,7 @@ async function capturePreview() {
   if (!meshes.length || !current) return;
   const name = current, hide = ['cameras', 'sparse', 'dense'].filter((k) => layerObj[k]?.visible);
   hide.forEach((k) => { layerObj[k].visible = false; });
-  const gridOn = grid.visible; grid.visible = false;
+  const gridOn = grid.visible; grid.visible = false; SZ.marks.visible = false;
   // Frame the model, seen from the current direction, so it fills the thumbnail.
   const sphere = new THREE.Box3().setFromObject(layerObj[meshes[0]], true).getBoundingSphere(new THREE.Sphere());
   const shot = persp.clone(), dir = camera.position.clone().sub(controls.target).normalize();  // thumbnails in perspective
@@ -822,7 +853,7 @@ async function capturePreview() {
   g.drawImage(src, (src.width - sw) / 2, (src.height - sh) / 2, sw, sh, 0, 0, W, H);
   hide.forEach((k2) => { layerObj[k2].visible = true; });
   if (hidden) renderer.setSize(view.clientWidth, view.clientHeight, false);
-  grid.visible = gridOn; render();
+  grid.visible = gridOn; SZ.marks.visible = SZ.open; render();
   const blob = await new Promise((ok) => cv.toBlob(ok, 'image/jpeg', 0.82));
   try { await fetch(`/api/workspaces/${name}/preview`, { method: 'POST', body: blob }); refreshList(); } catch {}
 }
@@ -962,7 +993,7 @@ $('vsParts').remove();
 function refreshViewOpts() {
   const shown = (k) => !!(layerOn[k] && layerObj[k]?.visible);
   $('ptRow').hidden = !(shown('sparse') || shown('dense'));
-  vs.refresh(); mobile?.layers();
+  vs.refresh(); mobile?.layers(); sizeUi();
 }
 
 // Holes: edges that border a single triangle, drawn in orange on the top visible mesh. Vertices are
@@ -1159,7 +1190,9 @@ async function restOnHull(objs) {
 let downAt = null;  // (on a phone: tapModel)
 renderer.domElement.addEventListener('pointerdown', (e) => { downAt = [e.clientX, e.clientY]; });
 renderer.domElement.addEventListener('pointerup', (e) => {
-  if (OR.picking && downAt && !phone.on && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) < 5) floorAt(e);
+  if ((OR.picking || SZ.open) && downAt && !phone.on && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) < 5) {
+    if (OR.picking) floorAt(e); else if (e.button === 0) sizePick(e);
+  }
   downAt = null;
 });
 async function setHandles(h) {
@@ -1213,11 +1246,13 @@ function orientUi() {
 }
 // The Preview's side column holds the orientation tools, and shows only while they are open.
 function sideShown(on) {
-  $('orientHome').hidden = $('pvSide').hidden = !on;
-  $('pv3d').classList.toggle('side', on);
+  $('orientHome').hidden = !on;
+  const any = on || SZ.open;  // the Real size panel has the same place
+  $('pvSide').hidden = !any; $('pv3d').classList.toggle('side', any);
 }
 function orientHome() {  // the panel's place outside the assistant: the Preview's side column
   if (placed) return;
+  if (orientOpen) sizeClose();
   const panel = $('orientPanel');
   $('orientHome').appendChild(panel);
   panel.hidden = !(orientOpen || OR.dirty); sideShown(!panel.hidden);
@@ -1225,6 +1260,7 @@ function orientHome() {  // the panel's place outside the assistant: the Preview
   orientUi();
 }
 function mountPlace(viewSlot, toolSlot) {
+  sizeClose();
   const moved = !isShown('preview');  // side by side: the Preview already shows the model
   if (moved) viewSlot.appendChild(view); else viewSlot.innerHTML = '<div class="hint">the model is in the Preview, on the right</div>';
   toolSlot.appendChild($('orientPanel')); $('orientPanel').hidden = false;
@@ -1253,6 +1289,167 @@ $('orSave').addEventListener('click', orientSave);
 $('orCancel').addEventListener('click', () => { orientEnd(null); $('orMsg').textContent = ''; if (placed) orientBegin(); else { orientOpen = false; orientHome(); } });
 $('orReset').addEventListener('click', orientReset);
 setHandles('off'); armFloor(false);
+
+// ---------------------------------------------------------------- real size
+// The scan's real size, from one known length (scale.py): two points clicked on the model and the
+// distance between them. The same two clicks measure once it is set. Points are kept in the SfM frame,
+// drawn under `root`, so turning the model by hand never changes them. One panel at a time: this or the
+// orientation's.
+$('sizeBtn').innerHTML = `${icon('ruler-measure')}<span></span>`;
+const MM = { mm: 1, cm: 10, m: 1000, in: 25.4 };
+const SHORT_PAIR = 0.3;  // of the model's longest side: under this a small slip in a click shows in every size
+const SZ = { open: false, pts: [], cameras: null, scan: null, marks: new THREE.Group() };
+const SIZE_LAYERS = ['custom', 'textured', 'clean'];
+{
+  const cv = Object.assign(document.createElement('canvas'), { width: 32, height: 32 }), g = cv.getContext('2d');
+  g.beginPath(); g.arc(16, 16, 13, 0, 7); g.fillStyle = '#f0b429'; g.fill(); g.lineWidth = 4; g.strokeStyle = '#0f1115'; g.stroke();
+  const over = { depthTest: false, depthWrite: false, transparent: true };  // seen through the model
+  SZ.line = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xf0b429, ...over }));
+  SZ.dots = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ size: 13, sizeAttenuation: false, map: new THREE.CanvasTexture(cv), ...over }));
+  for (const o of [SZ.line, SZ.dots]) { o.userData.overlay = true; o.raycast = () => {}; o.frustumCulled = false; o.renderOrder = 10; SZ.marks.add(o); }
+  SZ.marks.visible = false; root.add(SZ.marks);
+}
+/** Millimetres as people write them: mm, or m from 1 m on. `whole`: no decimals once there are two digits. */
+function mmText(list, whole = false) {
+  const m = Math.max(...list) >= 999.5;
+  const one = (x) => (m ? (x / 1000).toFixed(2) : x.toFixed(x < 1 ? 2 : whole && x >= 10 ? 0 : 1));
+  return `${list.map(one).join(' × ')} ${m ? 'm' : 'mm'}`;
+}
+// Width × height × depth of a model as it is placed (saved orientation), in the reconstruction's units
+function placedSize(obj) {
+  const key = sceneT.elements.join(), u = obj.userData;
+  if (u.placed?.key === key) return u.placed.size;
+  const e = sceneT.elements, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  obj.updateMatrixWorld(true);
+  const inv = root.matrixWorld.clone().invert(), M = new THREE.Matrix4(), v = new THREE.Vector3();
+  for (const o of meshParts(obj)) {
+    const P = o.geometry.attributes.position;
+    M.multiplyMatrices(inv, o.matrixWorld);
+    for (let i = 0; i < P.count; i++) {
+      v.fromBufferAttribute(P, i).applyMatrix4(M);
+      for (let r = 0; r < 3; r++) {
+        const x = e[r] * v.x + e[4 + r] * v.y + e[8 + r] * v.z;
+        if (x < lo[r]) lo[r] = x; if (x > hi[r]) hi[r] = x;
+      }
+    }
+  }
+  const size = hi.map((h, r) => h - lo[r]);
+  u.placed = { key, size };
+  return size;
+}
+const sizeLayer = () => SIZE_LAYERS.find((k) => layerObj[k]?.visible);
+const pairDist = () => (SZ.pts.length === 2 ? SZ.pts[0].distanceTo(SZ.pts[1]) : 0);
+// Are the points on screen the ones the size was set from?
+const pairSaved = () => { const p = wsState?.scale?.points; return !!p && SZ.pts.length === 2 && SZ.pts.every((v, i) => v.toArray().every((x, k) => x === p[i][k])); };
+function sizeUi() {
+  if (!SZ.line) return;  // the page is still starting
+  const s = wsState?.scale, b = $('sizeBtn'), k = sizeLayer(), t = b.querySelector('span');
+  if (SZ.open && (SZ.scan !== current || SZ.cameras !== (s?.cameras ?? null))) {  // the cameras were re-run: another frame, other points
+    SZ.scan = current; SZ.cameras = s?.cameras ?? null; SZ.pts = [];
+    $('szMsg').textContent = '';
+  }
+  b.hidden = !wsState?.layers || !['custom', 'textured', 'clean', 'raw'].some((x) => wsState.layers[x]);
+  b.className = 'sizeline' + (s?.lapsed ? ' old' : s?.set ? ' set' : '') + (SZ.open ? ' on' : '');
+  b.setAttribute('aria-expanded', SZ.open);
+  const behind = (x) => (s?.behind || []).includes(x);
+  if (s?.lapsed) {
+    t.textContent = 'Real size outdated: set it again';
+    b.title = 'The cameras were re-run since you set the real size, which changes the scan\'s scale: click to set it again';
+  } else if (!s?.set) {
+    t.textContent = 'No real size set';
+    b.title = 'Give the scan its real size: pick two points and type the distance between them';
+  } else if (!k) {
+    t.textContent = 'Real size set';
+    b.title = 'Show the clean mesh, the textured model or your edits to see its size. Click to measure or change the real size';
+  } else if (behind(k)) {
+    b.className += ' old'; t.textContent = 'Size unknown: older cameras';
+    b.title = 'This model was made before the cameras were re-run: run the steps after SfM again';
+  } else {
+    t.textContent = mmText(placedSize(layerObj[k]).map((x) => x * s.mm_per_unit), true);
+    b.title = 'Width × height × depth of the model shown, as it is placed. Click to measure or change the real size';
+  }
+  if (SZ.open) sizePanelUi();
+}
+function sizePanelUi() {
+  const s = wsState?.scale || {}, n = SZ.pts.length, d = pairDist(), saved = pairSaved(), k = sizeLayer(), c = phone.on ? 'Tap' : 'Click';
+  $('szState').textContent = s.set ? '· set' : s.lapsed ? '· outdated' : '· not set';
+  $('szHelp').textContent = n === 1 ? `${c} the second point.`
+    : s.set ? `${c} two points to measure between them. To correct the size, type their real distance.`
+      : `${s.lapsed ? 'The cameras were re-run, so the size you set no longer applies. ' : ''}${c} two points on the model whose distance you know, as far apart as you can, then type that distance.`;
+  $('szDist').textContent = n < 2 ? '' : !s.set ? 'Two points picked' : `${mmText([d * s.mm_per_unit])}${saved ? ' (the length you set)' : ''}`;
+  const longest = n === 2 && k ? Math.max(...placedSize(layerObj[k])) : 0;
+  $('szWarn').textContent = longest && !(s.set && !saved && !$('szLen').value) && d < SHORT_PAIR * longest
+    ? 'That is short for this model: a small slip in a click would change every size. Two points further apart are safer.' : '';
+  const len = Number($('szLen').value), same = saved && len === s.length && $('szUnit').value === s.unit;
+  $('szSet').disabled = !(n === 2 && len > 0 && Number.isFinite(len)) || same;
+  $('szSet').textContent = s.set ? 'Change size' : 'Set size';
+  $('szRemove').hidden = !s.set && !s.lapsed;
+  SZ.dots.geometry.dispose(); SZ.dots.geometry = new THREE.BufferGeometry().setFromPoints(SZ.pts);
+  SZ.line.geometry.dispose(); SZ.line.geometry = new THREE.BufferGeometry().setFromPoints(SZ.pts);
+  SZ.dots.visible = n > 0; SZ.line.visible = n === 2; SZ.marks.visible = true;
+  view.dataset.picked = n;  // for the browser tests
+  render();
+}
+function sizeSaved() {  // the points and the length as they were set
+  const s = wsState?.scale || {};
+  SZ.scan = current; SZ.cameras = s.cameras ?? null;
+  SZ.pts = (s.points || []).map((p) => new THREE.Vector3(...p));
+  $('szLen').value = s.length ?? ''; $('szUnit').value = s.unit || $('szUnit').value || 'mm';
+}
+function sizeOpen() {
+  if (SZ.open || !wsState) return;
+  if (OR.dirty || placed) {  // never drops a turned model: its own Save and Cancel decide
+    $('orMsg').textContent = OR.dirty ? 'save or cancel this first, then set the real size' : 'finish placing the model first, then set the real size';
+    return;
+  }
+  if (orientOpen) { orientOpen = false; orientHome(); }
+  filmPause();
+  SZ.open = true; $('sizeHome').hidden = false; sideShown(false);
+  view.classList.add('measuring'); $('szMsg').textContent = '';
+  sizeSaved(); sizeUi();
+}
+function sizeClose() {
+  if (!SZ.open) return;
+  SZ.open = false; SZ.pts = []; SZ.marks.visible = false; $('sizeHome').hidden = true;
+  view.classList.remove('measuring'); delete view.dataset.picked;
+  sideShown(!$('orientHome').hidden); sizeUi(); render();
+}
+function sizePick(e) {
+  const r = renderer.domElement.getBoundingClientRect(), c = phone.on ? 'tap' : 'click';
+  picker.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+  root.updateMatrixWorld(true);
+  const kinds = MESH_LAYERS.filter((k) => layerObj[k]?.visible), objs = kinds.flatMap((k) => meshParts(layerObj[k]));
+  const hit = picker.intersectObjects(objs, false)[0];
+  if (!hit) { $('szMsg').textContent = objs.length ? `that missed the model: ${c} on it` : 'show a mesh layer first'; return; }
+  const kind = kinds.find((k) => meshParts(layerObj[k]).includes(hit.object));
+  if ((wsState?.scale?.behind || []).includes(kind)) { $('szMsg').textContent = 'this model was made before the cameras were re-run, at another scale: run the steps after SfM again first'; return; }
+  if (SZ.pts.length !== 1) { SZ.pts = []; $('szLen').value = ''; }  // a new pair: its length is not the old one's
+  SZ.pts.push(root.worldToLocal(hit.point.clone()));
+  $('szMsg').textContent = '';
+  sizeUi();
+}
+async function sizePost(body, said) {
+  const name = current;
+  $('szMsg').textContent = 'saving…';
+  try { await api(`/api/workspaces/${name}/scale`, { method: 'POST', body: JSON.stringify(body) }); }
+  catch (e) { if (current === name) $('szMsg').textContent = 'not saved: ' + e.message; return; }
+  await refreshState();
+  if (current !== name || !SZ.open) return;
+  sizeSaved(); sizeUi(); $('szMsg').textContent = said;
+}
+$('sizeBtn').addEventListener('click', () => (SZ.open ? sizeClose() : sizeOpen()));
+$('szClose').addEventListener('click', sizeClose);
+['szLen', 'szUnit'].forEach((id) => $(id).addEventListener('input', sizeUi));
+$('szForm').addEventListener('submit', (e) => {
+  e.preventDefault(); if ($('szSet').disabled) return;
+  sizePost({ points: SZ.pts.map((p) => p.toArray()), length: Number($('szLen').value), unit: $('szUnit').value, cameras: SZ.cameras },
+    'saved: sizes are real from now on, in every export too');
+});
+$('szRemove').addEventListener('click', () => sizePost({ points: null }, 'removed: the scan has no real size'));
+$('szLen').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); e.target.blur(); } });
+function sizeEsc() {  // one step back: the points picked since, then the panel
+  if (SZ.pts.length && !pairSaved()) { sizeSaved(); $('szMsg').textContent = ''; sizeUi(); } else sizeClose();
+}
 
 // ---------------------------------------------------------------- frame viewer
 // Every keyframe big, with its mask as an overlay, a before/after slider, side by side or alone,
@@ -1507,6 +1704,7 @@ addEventListener('keydown', (e) => {
     return;
   }
   if (e.key === 'Escape' && OR.picking) armFloor(false);
+  else if (e.key === 'Escape' && SZ.open) sizeEsc();
   else if (e.key.toLowerCase() === 'w') setDisplay(DISPLAYS[(DISPLAYS.indexOf(display) + 1) % DISPLAYS.length]);
   else if (e.key === '5') { proj.set(!camera.isOrthographicCamera); render(); }
 });
@@ -1586,7 +1784,7 @@ async function refreshList() {  // the scans, for the top bar's chooser and the 
 
 async function select(name) {
   filmPause();
-  unmountPlace();
+  unmountPlace(); sizeClose();
   if (OR.active) orientEnd(null);
   orientOpen = false; orientHome();
   FV.i = 0; FV.loadedFor = FV.statsFor = null; FV.stats = null;
@@ -1610,7 +1808,7 @@ async function select(name) {
 // No scan open, as when the page is opened without one (the phone's list of scans).
 function deselect() {
   if (!current) return;
-  filmPause(); unmountPlace();
+  filmPause(); unmountPlace(); sizeClose();
   if (OR.active) orientEnd(null);
   orientOpen = false; orientHome();
   current = null; wsState = null; jobSnap = null; lastJobStatus = null; lastStageDone = ''; lastVersion = null; layerDefaultsFor = null;
@@ -1644,7 +1842,7 @@ async function refreshState(beforeScene, wait = true) {
     const loaded = reloadScene().then(() => {
       if (current !== name) return;
       if (isShown('preview') && pvMode === 'frames') fvOpen();
-      orientUi();
+      orientUi(); sizeUi();
     });
     if (wait) await loaded; else loaded.catch((e) => console.warn(e));
     return;
@@ -2232,6 +2430,10 @@ exportHooks({
   orient: async (name) => {
     if (name !== current) await select(name);
     showG('preview'); showPv('3d'); orientOpen = true; orientHome();
+  },
+  size: async (name) => {
+    if (name !== current) await select(name);
+    showG('preview'); showPv('3d'); sizeOpen();
   },
   run: async (name) => { if (name !== current) await select(name); showG('run'); },
 });
@@ -2887,7 +3089,7 @@ mobile = phoneScan({
     layoutG(); if (current) renderRun();
   },
   // 3D and Photos (phoneviews.js)
-  onPhone: () => phone.on, tapModel, showLayer, switchLayer, setDisplay, layerOn, orient: () => $('orientBtn').click(),
+  onPhone: () => phone.on, tapModel, showLayer, switchLayer, setDisplay, layerOn, orient: () => $('orientBtn').click(), size: () => $('sizeBtn').click(), sizeText: () => $('sizeBtn').textContent.trim(),
   get display() { return display; }, get orientDirty() { return OR.dirty; },
   photo: { FV, flags: fvFlags, draw: fvDraw, step: fvStep, beside: fvBeside, geom: fvGeom, zoomAt: fvZoomAt },
   runStages: (stages, join) => runStages(stages, true, join), options: runOptions, modeOf: modeFor,
@@ -2897,7 +3099,7 @@ mobile = phoneScan({
     return t0 != null ? daySpan(t0, nowSod()) : j?.start ? Math.max(0, Date.now() / 1000 - j.start) : 0;
   },
 });
-// deep links (help page, screenshots): ?tab=run|preview &pv=3d|frames &pane=pipeline|log|outputs (= open=export) &open=export|assist|orient
+// deep links (help page, screenshots): ?tab=run|preview &pv=3d|frames &pane=pipeline|log|outputs (= open=export) &open=export|assist|orient|size
 if (params.get('tab')) gtab = params.get('tab');
 if (params.get('pv')) pvMode = params.get('pv');
 if (params.get('pane') === 'outputs') { gtab = 'preview'; pvMode = '3d'; }  // an old link to the outputs: the Export window, below
@@ -2915,6 +3117,7 @@ const deep = ['tab', 'pv', 'pane', 'page', 'open'].some((k) => params.get(k));
     runMode = 'assisted'; await loadAdvice(); renderRun();
   }
   if (params.get('open') === 'orient') { showG('preview'); showPv('3d'); orientOpen = true; orientHome(); }
+  if (params.get('open') === 'size') { showG('preview'); showPv('3d'); sizeOpen(); }
 }).catch((e) => console.error(e));
 poll();
 </script>

@@ -16,6 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .scale import made_before_cameras, mm_per_unit
 from .workspace import RAW_MESH, Workspace
 
 # content: (label, formats; the first is the default)
@@ -119,8 +120,6 @@ def _plan(ws: Workspace, body: dict) -> dict:
     source, items, up, height, print_kw = _parse(body)
     d = defaults(ws)  # the scan's own print settings and up, under what the request sets
     print_kw = {**{k: d[k] for k in PRINT_SETTINGS if k in d and k != "height_mm"}, **print_kw}
-    if height is None and "height_mm" not in print_kw:
-        print_kw["height_mm"] = d.get("height_mm", 100.0)  # a print always has a size
     if not (body.get("options") or {}).get("up"):
         up = d["up"]
     custom = source == "custom"
@@ -128,6 +127,9 @@ def _plan(ws: Workspace, body: dict) -> dict:
     for content, _ in items:
         if sources[content] is None:
             raise FileNotFoundError(f"{'custom ' if custom else ''}{CONTENTS[content][0].lower()}")
+    # A height asked for wins; else the scan's real size, when it was set (scale.py); else as scanned,
+    # and a print, which always has a size, is as high as the scan's print_height.
+    scale = mm_per_unit(ws) if height is None else None
     stem = f"{ws.root.name}-{'custom-' if custom else ''}"
     plan = []
     for content, fmt in items:
@@ -135,12 +137,22 @@ def _plan(ws: Workspace, body: dict) -> dict:
         settings = {"build": BUILD, "format": fmt}
         if content != "cameras":
             settings.update(up=up, height_mm=height)
+        # one made before the current cameras has another scale: as without a real size, and it says so
+        behind = scale is not None and content != "cameras" and made_before_cameras(ws, sources[content])
+        real = None if behind or content == "cameras" else scale
+        if real is not None:
+            settings["mm_per_unit"] = real  # only when used: files made without one stay ready
+        kw = print_kw
         if content == "print":
-            settings["print"] = print_kw
-        plan.append({"content": content, "format": fmt, "file": stem + name,
+            if height is None:
+                kw = {**kw, **({"mm_per_unit": real} if real is not None else {"height_mm": d.get("height_mm", 100.0)})}
+            settings["print"] = kw
+        if behind:
+            settings["behind"] = True
+        plan.append({"content": content, "format": fmt, "file": stem + name, "mm_per_unit": real, "behind": behind, "print_kw": kw,
                      "key": {"inputs": _inputs(ws, content, custom, sources), "settings": settings}})
     return {"source": source, "custom": custom, "sources": sources, "stem": stem, "items": plan,
-            "up": up, "height": height, "print_kw": print_kw}
+            "up": up, "height": height}
 
 
 def _out_dir(ws: Workspace) -> Path:
@@ -218,14 +230,14 @@ def _build(ws: Workspace, item: dict, plan: dict, out_dir: Path) -> dict:
     from .clean import export_glb, export_print_stl, workspace_alignment, write_3mf
 
     content, fmt, custom, sources = item["content"], item["format"], plan["custom"], plan["sources"]
-    up, height = plan["up"], plan["height"]
+    up, height, scale = plan["up"], plan["height"], item["mm_per_unit"]
     src = sources[content]
     dst = out_dir / item["file"]
     tmp = dst.with_name("tmp-" + dst.name)
     entry = {"content": content, "label": CONTENTS[content][0], "format": fmt, "file": dst.name, "issues": []}
     if content == "print":
         stl = dst.with_suffix(".stl") if fmt == "stl" else out_dir / f"{plan['stem']}{content}-preview.stl"
-        info = export_print_stl(src, tmp.with_suffix(".stl"), workspace_alignment(ws, src, up=up), ws=ws, **plan["print_kw"])
+        info = export_print_stl(src, tmp.with_suffix(".stl"), workspace_alignment(ws, src, up=up), ws=ws, **item["print_kw"])
         tmp.with_suffix(".stl").replace(stl)
         if fmt == "3mf":
             write_3mf(trimesh.load(str(stl), force="mesh", process=False), tmp)
@@ -240,14 +252,16 @@ def _build(ws: Workspace, item: dict, plan: dict, out_dir: Path) -> dict:
         entry["info"] = {"frame": "reconstruction"}
     else:
         # placed like the clean mesh, so contents exported together line up; a height sets the
-        # real size of the clean model (glTF in metres, the others in millimetres)
+        # size of the clean model, else the scan's real size (glTF in metres, the others in millimetres)
         ref = _reference(ws, content, custom, sources)
         T = workspace_alignment(ws, ref, up=up)
         T = np.eye(4) if T is None else T
-        if height is not None:
+        unit = 0.001 if fmt == "glb" else 1.0
+        if scale is not None:
+            T = np.diag([*(3 * [scale * unit]), 1.0]) @ T
+        elif height is not None:
             v = np.asarray(trimesh.load(str(ref), force="mesh", process=False).vertices)
             ext = float(np.ptp(v @ T[:3, :3].T, axis=0)[1])
-            unit = 0.001 if fmt == "glb" else 1.0
             if ext > 0:
                 T = np.diag([*(3 * [height * unit / ext]), 1.0]) @ T
         if fmt == "glb":
@@ -278,6 +292,12 @@ def _build(ws: Workspace, item: dict, plan: dict, out_dir: Path) -> dict:
                     z.writestr(n, data)
         tmp.replace(dst)
         entry["info"] = {"up": up, "height_mm": height}
+    if scale is not None:
+        entry["info"]["real_size"] = True
+    if item["behind"]:
+        entry["issues"].append({"level": "warning", "code": "real-size-unused", "message": f"not at the real size you set: "
+                                f"the {entry['label'].lower()} was made before the cameras were re-run",
+                                "hint": "run the steps after SfM again"})
     return entry
 
 
@@ -314,7 +334,10 @@ def print_check(ws: Workspace) -> dict:
             continue
         rec = json.loads(recs[-1].read_text())
         now = _inputs(ws, "print", custom, sources_of(ws, custom))
-        info = rec["entry"].get("info") or {}
+        info, made = rec["entry"].get("info") or {}, rec["key"]["settings"]
+        # its size: the height asked for, or the real size as it is now
+        src = sources_of(ws, custom)["print"]
+        real = None if made.get("height_mm") is not None or made_before_cameras(ws, src) else mm_per_unit(ws)
         out[source] = {"issues": rec["entry"].get("issues", []), "size_mm": info.get("print_size_mm"),
-                       "watertight": info.get("print_watertight"), "current": rec["key"]["inputs"] == now}
+                       "watertight": info.get("print_watertight"), "current": rec["key"]["inputs"] == now and made.get("mm_per_unit") == real}
     return out
