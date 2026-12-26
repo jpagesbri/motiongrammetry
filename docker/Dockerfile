@@ -83,7 +83,7 @@ COPY src /src/app/src
 # the app itself; its dependencies are the locked ones above (with the GPU builds)
 RUN uv pip install -q --no-cache --no-deps /src/app && rm -rf /src/app \
  && /opt/venv/bin/python -c "import motiongrammetry.clean, motiongrammetry.meshops, motiongrammetry.pipeline, motiongrammetry.mask, \
-motiongrammetry.sfm, motiongrammetry.mvs, motiongrammetry.frames, motiongrammetry.credits, motiongrammetry.web.server, rembg; print('app imports ok')"
+motiongrammetry.sfm, motiongrammetry.mvs, motiongrammetry.frames, motiongrammetry.credits, motiongrammetry.shapemodel, motiongrammetry.web.server, rembg; print('app imports ok')"
 # The GPU builds must find every library they link (CUDA, cuDNN, cuBLAS from the base image or their
 # own CUDA wheels); only the driver (libcuda) comes from the host at run time.
 RUN set -e; for so in /opt/venv/lib/python3.12/site-packages/onnxruntime/capi/libonnxruntime_providers_cuda.so \

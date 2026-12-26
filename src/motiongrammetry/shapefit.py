@@ -494,16 +494,32 @@ STEADY = 1.3  # a shape that is really there takes about the same area with a to
 SURE = ((0.0025, 0.004, 0.008), (0.30, 0.48, 0.70))  # and such shapes make up at least this share of the surface, by tolerance: else they don't suit the scan
 
 
+def _let_in(s: Surface, x: Shape, tol: float) -> np.ndarray | None:
+    """The cells it would take with a tolerance twice as wide."""
+    on = _on(x.kind, x.q, x.side, s.X, s.N, 2 * LOOSE * tol)
+    if not on[x.cells].any():
+        return None
+    part = _parts(on, s.pairs)
+    mine = part[x.cells]
+    return np.flatnonzero(part == np.bincount(mine[mine >= 0], s.A[x.cells][mine >= 0]).argmax())
+
+
 def steady(s: Surface, x: Shape, share: float, tol: float) -> bool:
     """Is the shape really there? A real face or cylinder ends at an edge, whatever the tolerance. On something grown (a leaf, a
     face) the surface only bends away from the shape that happens to touch it, so a wider tolerance takes in more and more."""
-    on = _on(x.kind, x.q, x.side, s.X, s.N, 2 * LOOSE * tol)
-    if not on[x.cells].any():
-        return False
-    part = _parts(on, s.pairs)
-    mine = part[x.cells]
-    k = np.bincount(mine[mine >= 0], s.A[x.cells][mine >= 0]).argmax()
-    return bool(s.A[part == k].sum() <= STEADY * share)
+    more = _let_in(s, x, tol)
+    return more is not None and bool(s.A[more].sum() <= STEADY * share)
+
+
+def _refit(s: Surface, x: Shape, cells: np.ndarray, tol: float) -> float:
+    """Its radius on other cells."""
+    q = x.q
+    for _ in range(12):
+        q2 = _step(x.kind, q, s.X[cells], s.A[cells], tol / 2)
+        if q2 is None:
+            break
+        q = q2
+    return float(q[-1])
 
 
 def suits(measures: list[dict], tol: float) -> bool:
@@ -515,8 +531,7 @@ def suits(measures: list[dict], tol: float) -> bool:
 
 def _spread(s: Surface, x: Shape, i: np.ndarray, tol: float, blocks: int = 8) -> float:
     """How far the radius moves when an eighth of its surface is left out (a jackknife over
-    compact blocks, as a scan's bumps are wide), doubled: the ± beside a diameter. It says how well the scan pins the number down,
-    not how true the scan is."""
+    compact blocks, as a scan's bumps are wide), doubled."""
     X, A = s.FX[i], s.FA[i]
     if len(X) > 8000:
         j = np.linspace(0, len(X) - 1, 8000).astype(int)
@@ -584,9 +599,14 @@ def measure(s: Surface, x: Shape, matched: np.ndarray, absorbed: np.ndarray, tol
         U = X @ np.c_[u, np.cross(n, u)]
         j = np.linspace(0, len(U) - 1, min(len(U), 6000)).astype(int)
         long, short = _rectangle(U[j], A[j])
-        return {**out, "length": long * D, "width": short * D, "normal": n.tolist()}
-    pm = _spread(s, x, matched, tol)
-    out.update(diameter=float(2 * x.q[-1] * D), plus_minus=float(2 * pm * D) if np.isfinite(pm) else None, inside=x.side < 0)
+        return {**out, "length": long * D, "width": short * D, "normal": n.tolist(), "offset": float(x.q[3] * D + n @ s.centre)}
+    # The ±: how far the diameter moves when part of the surface is left out, and when more is let in (where does it end?); and half
+    # the scan's roughness on each side, as rounded edges and a bias that small can't be told from it. On solids of known size the
+    # true diameter was within it 9 times in 10 (6 in 10 with the first alone). It says how well the scan pins the number down, not how true the scan is.
+    pm, more = _spread(s, x, matched, tol), _let_in(s, x, tol)
+    ends = 0.0 if more is None else _refit(s, x, more, tol) - x.q[-1]
+    pm = np.sqrt((2 * pm * D) ** 2 + (2 * ends * D) ** 2 + out["error"] ** 2)
+    out.update(diameter=float(2 * x.q[-1] * D), plus_minus=float(pm) if np.isfinite(pm) else None, inside=x.side < 0)
     if x.kind == "cylinder":
         a, z = x.q[3:6], X @ x.q[3:6]
         lo, hi = _quantiles(z, A, (0.005, 0.995))

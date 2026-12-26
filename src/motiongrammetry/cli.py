@@ -268,6 +268,10 @@ def cmd_shapes(a: argparse.Namespace) -> int:
             said[0] = share
             log.info("%s (%.0f%%)", what, 100 * share)
 
+    if a.build:
+        return _build_model(a, ws, progress)
+    if a.part or a.as_measured:
+        raise SystemExit("mg shapes: --part and --as-measured go with --build")
     d = shapes.detect(ws, a.tolerance, progress)
     if a.quiet:
         return 0
@@ -277,6 +281,29 @@ def cmd_shapes(a: argparse.Namespace) -> int:
     behind = made_before_cameras(ws, ws.root / d["mesh"]["file"])
     print(f"Shapes of the {d['mesh']['kind']} mesh, within {d['tolerance']:g}% of the object's size ({d['seconds']:.0f} s)\n")
     print(shapes.report(d, None if behind else mm_per_unit(ws)))
+    return 0
+
+
+def _build_model(a: argparse.Namespace, ws: Workspace, progress) -> int:
+    from . import shapemodel, shapes
+    from .scale import made_before_cameras, mm_per_unit
+
+    ops = {}
+    for x in a.part:
+        k, _, op = x.partition("=")
+        ops[k] = op
+    found = shapes.load(ws)
+    if not a.quiet and (found is None or shapes.outdated(ws, found) or a.tolerance not in (None, found["tolerance"])):
+        shapes.detect(ws, a.tolerance, lambda share, what: progress(0.8 * share, what))
+    m = shapemodel.make(ws, not a.as_measured, ops, progress)
+    if a.quiet:
+        return 0
+    if a.json:
+        print(json.dumps(m))
+        return 0
+    behind = made_before_cameras(ws, ws.root / m["mesh"]["file"])
+    print(shapemodel.report(m, None if behind else mm_per_unit(ws)))
+    print(f"\nKept in {ws.root / shapes.FOLDER}; the scan's own mesh is as it was. mg export {ws.root} shapes makes an STL of it.")
     return 0
 
 
@@ -435,7 +462,7 @@ def build_parser() -> argparse.ArgumentParser:
                         formatter_class=argparse.RawDescriptionHelpFormatter)
     sp.add_argument("work")
     sp.add_argument("content", nargs="+", help="content[:format]: textured[:glb|obj], mesh[:glb|ply|obj], print[:stl|3mf], "
-                    "raw[:ply|obj|glb], cloud, cameras; several make one zip")
+                    "shapes[:stl] (the model made of shapes), raw[:ply|obj|glb], cloud, cameras; several make one zip")
     sp.add_argument("--custom", action="store_true", help="the version edited in the web UI's editor")
     sp.add_argument("--out", help="file or folder to copy the result to (default: here); a trailing / or a name "
                     "without an extension is a folder, made if missing (see below)")
@@ -457,6 +484,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("work")
     sp.add_argument("--tolerance", type=float, metavar="PCT", help="how far from a shape its surface may be, in %% of the object's size "
                     "(default 0.4): less for a very smooth scan, more for a rough one")
+    sp.add_argument("--build", action="store_true", help="build the clean model those shapes make, as a closed solid beside the scan's mesh "
+                    "(they are found first when needed)")
+    sp.add_argument("--part", action="append", default=[], metavar="ID=add|subtract|out", help="with --build: what to do with a part, instead of "
+                    "what is proposed (repeat it)")
+    sp.add_argument("--as-measured", action="store_true", help="with --build: don't tidy the shapes up first (join, make flat, parallel, square, coaxial, equal)")
     out = sp.add_mutually_exclusive_group()
     out.add_argument("--json", action="store_true", help="print the result as JSON (lengths in the reconstruction's units)")
     out.add_argument("--quiet", action="store_true", help="print no result, only the progress")

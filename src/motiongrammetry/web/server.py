@@ -45,6 +45,10 @@ Preview data is served in the raw SfM frame together with one 4x4 "scene" transf
   GET  /api/workspaces/<ws>/shapes          the shapes last found, whether they still apply, the real size, and the search:
                                             {"status": running|done|failed|cancelled, "progress", "step", "error"} or null (.../shapes/job: only this)
   GET  /api/workspaces/<ws>/shapes/surface  their mesh with a label per face (shapes.surface)
+  POST /api/workspaces/<ws>/shapes/build    {"tidy": bool, "parts": {id: add|subtract|out}} -> build the clean model from them
+                                            (shapemodel.py), in a process of its own; same job, same cancel
+  GET  /api/workspaces/<ws>/shapes/solid    that model's mesh with the part each face comes from; .../shapes/deviation: the scan's
+                                            mesh with each face's distance from it
   POST /api/workspaces/<ws>/duplicate       {"name", "reconstruction": bool} -> copy to try other settings
                                             (an uploaded video becomes the copy's own: a hard link)
   GET  /api/workspaces/<ws>/size            bytes on disk, what deleting frees, the video if it lives outside the
@@ -116,7 +120,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import numpy as np
 
-from .. import capture, exports, scale, shapes
+from .. import capture, exports, scale, shapemodel, shapes
 from ..checks import apart_diag
 from ..diagnostics import EXIT_CANCELLED, EXIT_GATE, EXIT_PREFLIGHT, warn
 from ..workspace import RAW_MESH, STAGES, UPSTREAM, Workspace
@@ -436,14 +440,14 @@ class Job:
 
 
 class ShapeSearch:
-    """`mg shapes` on one scan, as a stage runs (a process of its own: it can be cancelled, and keeps a processor busy for
+    """`mg shapes` on one scan (``what``: find the shapes, or build the model from them), as a stage runs (a process of its own: it can be cancelled, and keeps a processor busy for
     a while), but beside the runs: it only reads the mesh, so it is no step of the pipeline and has no place in Progress."""
 
-    def __init__(self, ws: Workspace, tolerance: float):
-        self.ws, self.tolerance = ws, tolerance
+    def __init__(self, ws: Workspace, what: str, args: list[str]):
+        self.ws, self.what = ws, what
         self.status, self.progress, self.step, self.error = "running", 0.0, "starting", None
         self.cancelled = False
-        self.proc = subprocess.Popen([sys.executable, "-m", "motiongrammetry.cli", "shapes", str(ws.root), "--tolerance", str(tolerance), "--quiet"],
+        self.proc = subprocess.Popen([sys.executable, "-m", "motiongrammetry.cli", "shapes", str(ws.root), *args, "--quiet"],
                                      stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, bufsize=1, start_new_session=True)
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
@@ -478,7 +482,7 @@ class ShapeSearch:
         self.thread.join(timeout=5)
 
     def snapshot(self) -> dict:
-        return {"status": self.status, "progress": self.progress, "step": self.step, "error": self.error}
+        return {"what": self.what, "status": self.status, "progress": self.progress, "step": self.step, "error": self.error}
 
 
 def _clock() -> float:
@@ -1196,16 +1200,36 @@ class App:
         if not isinstance(body, dict):
             raise ValueError("an object with the tolerance")
         tolerance = shapes.check_tolerance(body.get("tolerance"))
+        return self._shape_job(ws, "find", ["--tolerance", str(tolerance)])
+
+    def build_model(self, ws: Workspace, body: dict) -> dict:
+        """Start building the clean model from the shapes last found, with the page's choices over what is proposed."""
+        if not isinstance(body, dict) or not isinstance(body.get("parts", {}), dict) or not isinstance(body.get("tidy", True), bool):
+            raise ValueError("expected {\"tidy\": true or false, \"parts\": {part: what it does}}")
+        found = shapes.load(ws)
+        if found is None:
+            raise FileNotFoundError("shapes (find them first)")
+        why = shapes.outdated(ws, found)
+        if why:
+            raise ValueError(f"the shapes are out of date: {why}")
+        tidy, ops = body.get("tidy", True), body.get("parts", {})
+        if not any(p["use"] and p["op"] == "add" for p in shapemodel.choose(found, tidy, ops)["parts"]):
+            raise ValueError("nothing is added: choose at least one part to add")
+        args = ["--build", *([] if tidy else ["--as-measured"]), *(x for k, op in ops.items() for x in ("--part", f"{k}={op}"))]
+        return self._shape_job(ws, "build", args)
+
+    def _shape_job(self, ws: Workspace, what: str, args: list[str]) -> dict:
+        """One at a time for a scan: another one asked for meanwhile is the one that is running."""
         name = ws.root.name
         with self.search_lock:
             now = self.searches.get(name)
             if not (now and now.status == "running"):
                 job = self.job(ws)
                 if job and job.status == "running":
-                    raise RuntimeError("a run is using this scan: look for shapes when it has finished")
+                    raise RuntimeError("a run is using this scan: use its shapes when it has finished")
                 if shapes.source(ws) is None:
                     raise FileNotFoundError("clean mesh (run clean first)")
-                self.searches[name] = ShapeSearch(ws, tolerance)
+                self.searches[name] = ShapeSearch(ws, what, args)
         return self.shapes(ws)
 
     def stop_shapes(self, ws: Workspace) -> dict:
@@ -1898,6 +1922,10 @@ def make_handler(app: App, allow_hosts=()):
                 return self._json({"job": search.snapshot() if search else None})
             if what == "shapes" and parts[4:] == ["surface"]:
                 return self._file_bytes(shapes.surface(ws), "application/octet-stream")
+            if what == "shapes" and parts[4:] == ["solid"]:
+                return self._file_bytes(shapemodel.solid_bytes(ws), "application/octet-stream")
+            if what == "shapes" and parts[4:] == ["deviation"]:
+                return self._file_bytes(shapemodel.deviation_bytes(ws), "application/octet-stream")
             if what == "edit" and parts[4:] == ["check"]:
                 return self._json(app.mesh_check(ws, q.get("what", [""])[0]))
             if what == "history":
@@ -1979,6 +2007,8 @@ def make_handler(app: App, allow_hosts=()):
                     return self._binary(data, info)
             if len(parts) == 5 and parts[:2] == ["api", "workspaces"] and parts[3:] == ["shapes", "cancel"]:
                 return self._json(app.stop_shapes(app.ws(parts[2])))
+            if len(parts) == 5 and parts[:2] == ["api", "workspaces"] and parts[3:] == ["shapes", "build"]:
+                return self._json(app.build_model(app.ws(parts[2]), self._body()))
             if len(parts) == 5 and parts[:2] == ["api", "workspaces"] and parts[3:] == ["upload", "discard"]:
                 return self._json(app.uploads.discard(app.ws(parts[2]), self._body().get("id", "")))
             if len(parts) == 5 and parts[:2] == ["api", "workspaces"] and parts[3:] == ["video", "remove"]:
