@@ -18,7 +18,7 @@ from playwright.sync_api import expect  # noqa: E402
 from motiongrammetry import checks  # noqa: E402
 from motiongrammetry.workspace import Workspace  # noqa: E402
 from scan_fixture import EMPTY, KEYFRAMES, SCAN  # noqa: E402
-from test_phone import browser_context_args, fits, progress, size  # noqa: E402,F401
+from test_phone import ALL, Job, browser_context_args, fits, progress, size  # noqa: E402,F401
 from ui import Fingers, frames_drawn  # noqa: E402
 
 N = KEYFRAMES
@@ -199,6 +199,81 @@ def test_the_model_opens_alone_and_a_button_shows_the_cameras(page, app, size):
     page.wait_for_function(shown)
     page.set_viewport_size({"width": size[0], "height": size[1]})
     expect(button).to_have_attribute("aria-pressed", "false")
+
+
+class Growing:
+    """The finished scan taken back to its cameras, its run going on: `made` puts a step's result there, as the run would."""
+
+    def __init__(self, page, app):
+        self.ws, self.job, self.kept = Workspace(app.root / SCAN), Job(page, SCAN), app.root.parent / f"{app.root.name}-later"
+        shutil.copytree(self.ws.root, self.kept)
+        for f in ("mesh/mesh_clean.ply", "mesh/textured.ply", ".stamps/clean", ".stamps/texture"):
+            (self.ws.root / f).unlink()
+        self.job.running(ALL, "clean")
+
+    def made(self, stage):
+        name = {"clean": "mesh_clean.ply", "texture": "textured.ply"}[stage]
+        shutil.copyfile(self.kept / "mesh" / name, self.ws.mesh / name)
+        self.ws.stamp(stage)
+        if stage == "clean":
+            self.job.running(ALL, "texture")
+        else:
+            self.job.snap = {**self.job.running(ALL, "texture"), "status": "done", "current": None, "stages": {s: {"status": "ok", "start": 1} for s in ALL}}
+
+
+@pytest.fixture()
+def growing(page, app):
+    g = Growing(page, app)
+    yield g
+    shutil.rmtree(g.kept)
+
+
+def test_layers_join_the_row_as_a_run_makes_them(page, growing):
+    progress(page, tab="3d")
+    row, on = page.locator("#mpLayers button"), page.locator("#mpLayers [aria-pressed=true]")
+    expect(row).to_have_text(["Points"])
+    growing.made("clean")
+    expect(row).to_have_text(["Plain", "Points"])
+    expect(on).to_have_text("Plain")
+    growing.made("texture")
+    expect(row).to_have_text(["Colour", "Plain", "Points"])
+    expect(on).to_have_text("Colour")
+    page.wait_for_function(f"() => {{ const on = ({VIEW})().on; return on.length === 1 && on[0] === 'Mesh'; }}")
+
+
+def test_layers_join_the_row_while_a_model_is_still_on_its_way(page, growing):
+    held = []
+    page.route("**/mesh/clean.glb", lambda r: held.append(r))
+    progress(page, tab="3d")
+    row = page.locator("#mpLayers button")
+    expect(row).to_have_text(["Points"])
+    growing.made("clean")
+    expect(row).to_have_text(["Plain", "Points"])  # it can be a long download: the row does not wait for it
+    growing.made("texture")
+    expect(row).to_have_text(["Colour", "Plain", "Points"])
+    expect(page.locator("#loading")).to_be_hidden()  # the finished model is there, the other one still on its way
+    page.wait_for_function(f"() => {{ const on = ({VIEW})().on; return on.length === 1 && on[0] === 'Mesh'; }}")
+    page.unroute("**/mesh/clean.glb")
+    for r in held:
+        r.continue_()
+    row.filter(has_text="Plain").tap()
+    expect(page.locator("#mpLayers [aria-pressed=true]")).to_have_text("Plain")
+    page.wait_for_function(f"() => {{ const on = ({VIEW})().on; return on.length === 1 && on[0] === 'Mesh'; }}")
+
+
+@pytest.mark.console_error("ERR_FAILED|Failed to fetch")  # the connection that is gone
+@pytest.mark.parametrize("lost", ["mesh/clean.glb", "state"])
+def test_layers_join_the_row_after_the_connection_was_gone(page, growing, lost):
+    progress(page, tab="3d")
+    row = page.locator("#mpLayers button")
+    expect(row).to_have_text(["Points"])
+    expect(page.locator("#loading")).to_be_hidden()
+    tries = []
+    page.route(f"**/{lost}", lambda r: (tries.append(1), r.abort() if len(tries) == 1 else r.continue_()))
+    growing.made("clean")
+    expect(row).to_have_text(["Plain", "Points"])
+    row.filter(has_text="Plain").tap()
+    page.wait_for_function(f"() => {{ const on = ({VIEW})().on; return on.length === 1 && on[0] === 'Mesh'; }}")
 
 
 def test_the_edited_model_and_what_is_out_of_date_are_in_the_row(page, app):

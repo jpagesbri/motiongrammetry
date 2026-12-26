@@ -751,7 +751,8 @@ function fitView() {
 }
 
 async function reloadScene() {
-  const s = wsState, name = current, gone = () => current !== name;  // left for another scan, or for none, while it loads
+  // Left for another scan, or for none, while it loads, or a newer result came and is loaded instead.
+  const s = wsState, name = current, turn = reloadScene.turn = (reloadScene.turn || 0) + 1, gone = () => current !== name || reloadScene.turn !== turn;
   const status = (txt) => { $('loading').style.display = txt ? 'block' : 'none'; $('loading').textContent = txt; };
   if (!s.layers.cameras) {
     LAYERS.forEach(([k]) => setLayer(k, null));
@@ -784,7 +785,11 @@ async function reloadScene() {
     if (!f || f.extent !== extent || (meshShown && !f.mesh)) { fitView(); reloadScene.fitted = { extent, mesh: meshShown }; }
     if (phone.on && !view.clientWidth) reloadScene.fitted.again = true;  // a phone's 3D tab was not open: frame the new result when it is
     if (s.preview_stale) capturePreview();
-  } catch (e) { if (gone()) return; console.error(e); $('runErr').textContent = 'viewer: ' + e.message; }
+  } catch (e) {
+    if (gone()) return;
+    console.error(e); $('runErr').textContent = 'viewer: ' + e.message;
+    lastVersion = null;  // not all of it is in: the next look at the scan loads it again
+  }
   status('');
 }
 
@@ -1617,7 +1622,8 @@ function deselect() {
   runMode = 'assisted'; setScan(null); renderGlimpse(); renderLayerToggles(); renderRun();
 }
 
-async function refreshState(beforeScene) {  // beforeScene: runs once the state is in, before the (slow) 3D reload
+// beforeScene: runs once the state is in, before the (slow) 3D reload; wait: until that is done too
+async function refreshState(beforeScene, wait = true) {
   if (!current) return;
   const name = current, st = await api(`/api/workspaces/${name}/state`);
   if (current !== name) return;
@@ -1633,11 +1639,17 @@ async function refreshState(beforeScene) {  // beforeScene: runs once the state 
   if (newDefaults) { layerDefaultsFor = current; defaultLayers(wsState.layers); }
   if (wsState.version !== lastVersion || newDefaults) {
     if (wsState.version !== lastVersion && lastVersion != null && !isShown('preview')) $('pvPip').hidden = false;  // something new to look at
-    lastVersion = wsState.version; await reloadScene();
-    if (current !== name) return;
-    if (isShown('preview') && pvMode === 'frames') fvOpen();
-  } else renderLayerToggles();
-  orientUi();
+    lastVersion = wsState.version;
+    renderLayerToggles();  // what there is now, before it has arrived
+    const loaded = reloadScene().then(() => {
+      if (current !== name) return;
+      if (isShown('preview') && pvMode === 'frames') fvOpen();
+      orientUi();
+    });
+    if (wait) await loaded; else loaded.catch((e) => console.warn(e));
+    return;
+  }
+  renderLayerToggles(); orientUi();
 }
 
 const gb = (b) => (b / 1e9).toFixed(1) + ' GB';
@@ -2721,7 +2733,9 @@ async function poll() {
       }
       if (doneKey !== lastStageDone || j.status !== lastJobStatus) {
         lastStageDone = doneKey; lastJobStatus = j.status;
-        await refreshState(() => asRefresh()); refreshList();
+        // Not waiting for the model: it can be a long download, and the run goes on meanwhile.
+        try { await refreshState(() => asRefresh(), false); } catch (e) { if (current === name) lastStageDone = null; throw e; }  // the connection was gone: ask again
+        refreshList();
       } else {
         renderStages(); asTick();
       }
