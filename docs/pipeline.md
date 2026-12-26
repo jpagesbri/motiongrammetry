@@ -188,8 +188,8 @@ too, `mg sfm` warns `video-apart`, and in the web app the scan stays as it was.
 
 **What it was tried on.** [NAVI](https://navidataset.github.io), a public set where each object was filmed more than once and the true
 camera positions are known, so *right* means that the second video's cameras are within 10% of the distance to the object of
-where they really were. 18 pairs of videos of 8 small objects, both filmed separately with the object left in place, nearly all with two
-different cameras (a camera and a phone, or two phones). With up to 110 keyframes each.
+where they really were. 18 pairs of videos of 8 small objects, both filmed separately with the object left in place, each with another
+camera (a camera and a phone, or two phones). Up to 110 keyframes each in the first four rows, twice that in the others.
 
 | Second video | Cases | Joined, right | Joined, wrong | Refused |
 |---|---|---|---|---|
