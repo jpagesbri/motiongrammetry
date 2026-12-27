@@ -160,3 +160,15 @@ def with_detail(which, **kw):
 def rod_with_block(**kw):
     """A rod 40 across and 100 long with a block 16 (along it) x 14 on its side whose flat face is 25 from the axis: 5 over the rod."""
     return _mesh(lambda P: np.minimum(_cylinder(P, (0, 0, 50), 20, 50), _box(P, (12.5, 0, 60), (12.5, 7, 8))), (-26, -26, -6), (32, 26, 106), **kw)
+
+
+def dented_plate(depth, r, **kw):
+    """The plate with a soft dent in its top at (8, 5), ``depth`` at its middle and gone some ``r`` from it (a bump: below 0), as a scan shows a small hole."""
+    return _mesh(lambda P: np.maximum(_box(P, (0, 0, 0), (40, 30, 14)), P[..., 2] - 10 + depth * np.exp(-((P[..., 0] - 8) ** 2 + (P[..., 1] - 5) ** 2) / r ** 2)),
+                 (-46, -36, -20), (46, 36, 20), **kw)
+
+
+def dented_rod(depth, r, **kw):
+    """A rod 40 across and 100 long with such a dent in its side at (20, 0, 60)."""
+    return _mesh(lambda P: np.maximum(np.abs(P[..., 2] - 50) - 50, np.hypot(P[..., 0], P[..., 1]) - 20
+                                      + np.where(P[..., 0] > 0, depth * np.exp(-(P[..., 1] ** 2 + (P[..., 2] - 60) ** 2) / r ** 2), 0)), (-26, -26, -6), (26, 26, 106), **kw)
