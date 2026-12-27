@@ -54,6 +54,11 @@ li > .sh-own { margin-left: 26px; }
 .sh-shape[aria-pressed=true] { border-color: var(--accent); background: var(--panel2); } .sh-shape:disabled { opacity: .55; cursor: default; }
 .sh-shape:not(:disabled):hover { background: var(--panel2); }
 .sh-fact { margin: 10px 0 6px; font-size: 12px; }
+.sh-size input { grid-column: 2; scroll-margin-block: 80px 110px; } .sh-held { display: block; }
+.sh-link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
+.sh-stick { position: sticky; bottom: 0; z-index: 2; margin-inline: -4px; padding-inline: 4px; padding-bottom: 10px; background: var(--panel); }
+#shEnd[hidden], #shLoose[hidden] { display: none; } #shLoose { margin: 6px 0 0; }
+#shPage { margin-bottom: 10px; } .sh-given { margin: 10px 0 0; font-size: 12px; } #shHandKinds, #shWhich { margin: 6px 0 10px; } #shOthers summary { padding: 6px 2px; cursor: pointer; font-size: 12px; } #shOthers .sh-shape { margin-top: 4px; }
 .sh-size { display: grid; grid-template-columns: 70px minmax(0, 1fr) 24px; gap: 2px 6px; align-items: center; margin-bottom: 6px; font-size: 12px; } .sh-size i { font-style: normal; color: var(--muted); } .sh-size small { grid-column: 2 / -1; }
 .sh-size input { width: 100%; min-width: 0; box-sizing: border-box; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
 #shBusy { min-height: 1.4em; } .sh-item .sh-why + .sh-why { margin-top: 2px; }
