@@ -3,25 +3,45 @@
 //
 //   const mark = detailEditor({ THREE, P, object, ask, len, unit, mm, size, colour, choices, changed, ghost, done });
 //   mark.start({ from: { left: 0 } | { area: 0 } | { shape: 0 } })     what is there becomes the marked area, out to its edges
-//   mark.start({ id, kind, typed, line, colour })                      a detail that is kept: change it
+//   mark.start({ id, kind, typed, line, colour, hand, side })          a detail that is kept: change it
 //   mark.start({})                                                     nothing yet: brush over it
 //   mark.html() / mark.build(buffer) / mark.input(e) / mark.click(e)   the panel's body; the scan to mark on (GET …/shapes/surface); its events
 //   mark.stop()                                                        without keeping anything
 //
 // On the model a press marks or erases; beside it, it turns the view, as in the editor. On a phone two fingers always move and zoom.
 // Whether the detail adds or cuts, and how well each shape fits, comes from the server with every change (POST …/shapes/detail/try).
+// Where the scan is too weak for any of them, a second step (`hand`) makes it from sizes that are all typed. On a phone, where and what are two pages.
 
 import { spaceHeld } from '/navigation.js';
 
 export const DETAIL = {  // what each kind is called while it is chosen, and as a part that adds or cuts
   rectangle: ['Flat, rectangular', 'Block', 'Rectangular pocket'], circle: ['Flat, round', 'Round peg', 'Round hole'],
   cylinder: ['Part of a cylinder', 'Cylinder', 'Hollow cylinder'], sphere: ['Part of a sphere', 'Sphere', 'Hollow sphere'],
+  slot: ['Slot, round ends', 'Bar with round ends', 'Slot with round ends'],
 };
+const HAND = { circle: ['Round', ['diameter', 'height']], rectangle: ['Rectangular', ['length', 'width', 'height']], slot: ['Slot', ['length', 'width', 'height']] };  // what can be given by its sizes alone
 const LOOK = {
   rectangle: '<path d="M3 9 14 5l7 4-11 5z"/><path d="M3 9v6l7 5v-6M21 9v5l-11 6" fill="none"/>', circle: '<ellipse cx="12" cy="8" rx="8" ry="4"/><path d="M4 8v7c0 2.2 3.6 4 8 4s8-1.8 8-4V8" fill="none"/>',
   cylinder: '<path d="M3 17a9 9 0 0 1 14-9l4 3a9 9 0 0 0-14 9z"/>', sphere: '<path d="M3 16a9 9 0 0 1 18 0z"/><path d="M3 16c4 3 14 3 18 0" fill="none"/>',
 };
-export const sizeName = (key, op) => (key === 'height' ? (op === 'add' ? 'Stands out' : 'Depth') : { length: 'Length', width: 'Width', diameter: 'Diameter' }[key]);
+export const sizeName = (key, op) => (key === 'height' ? (op === 'add' ? 'Stands out' : op ? 'Depth' : 'Depth or height') : { length: 'Length', width: 'Width', diameter: 'Diameter', thickness: 'Thickness', depth: 'Depth' }[key]);
+/** A line per size: what is typed, or empty, what was measured, and a step back to that. `typed`: {key: {value, unit}}; `extra(key)`: more under it. */
+export function sizeRows(measures, typed, op, { len, unit, mm, size }, extra = () => '') {
+  const shown = (x) => (x * (mm || 100 / size)).toFixed(2).replace(/\.?0+$/, '');
+  return measures.map((x) => {
+    const t = typed[x.key], value = !t ? '' : t.unit === unit ? t.value : shown(x.value), was = x.pm ? `measured ${len(x.measured, x.pm)} ± ${len(x.pm, x.pm)}` : '';
+    return `<div class="sh-size"><label for="sz-${x.key}">${sizeName(x.key, op)}</label><input type="text" id="sz-${x.key}" inputmode="decimal" autocomplete="off" data-size="${x.key}" value="${value}" placeholder="${was ? len(x.measured, x.pm).split(' ')[0] : 'type it'}"><i>${unit}</i>
+      <small>${x.typed && t && was ? '<b>typed</b>, ' : ''}${was}${x.typed && t && was ? ` <button type="button" class="sh-link" data-back="${x.key}">put it back</button>` : ''}</small>${extra(x.key)}</div>`;
+  }).join('');
+}
+/** A size typed into one of those lines: true when it changed, null when it is no number. */
+export function typedSize(e, typed, unit) {
+  const key = e.target.dataset.size, text = e.target.value.trim().replace(',', '.'), value = Number(text), was = typed[key]?.value;
+  if (text && !(value > 0)) return null;
+  if (text ? value === was : was === undefined) return false;
+  if (text) typed[key] = { value, unit }; else delete typed[key];
+  return true;
+}
 const packed = (faces) => { const b = new Uint8Array(Uint32Array.from(faces).buffer); let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); return btoa(s); };
 const unpacked = (text) => new Uint32Array(Uint8Array.from(atob(text), (c) => c.charCodeAt(0)).buffer);
 
@@ -29,11 +49,11 @@ export function detailEditor({ THREE, P, object, ask, len, unit, mm, size, colou
   const canvas = P.canvas, GREY = new THREE.Color('#8b919c');
   let M = null;  // what is being worked on; null: nothing
   let mesh = null, mid = null, way = null, ring = null, press = null, timer = 0, turn = 0, drawn = false;
-  const paintable = () => !!(M && mesh && M.tool !== 'turn');
+  const paged = () => P.onPhone(), paintable = () => !!(M && mesh && M.tool !== 'turn' && !(paged() && M.page === 'what'));
 
-  function start({ from, id, kind = null, typed = {}, line = null, colour: c }) {
+  function start({ from, id, kind = null, typed = {}, line = null, colour: c, hand = false, side = null }) {
     stop();
-    M = { id, from, kind, typed: { ...typed }, line, colour: c, tool: 'add', wide: 0.03, faces: new Set(), got: null, busy: false, error: '', framed: false, undo: [] };
+    M = { id, from, kind, hand, side, page: from || id ? 'what' : 'where', others: false, typed: { ...typed }, line, colour: c, tool: 'add', wide: 0.03, faces: new Set(), got: null, busy: false, error: '', framed: false, undo: [] };
     if (from || id) request({ from });
     changed();
   }
@@ -52,7 +72,7 @@ export function detailEditor({ THREE, P, object, ask, len, unit, mm, size, colou
     const now = ++turn; M.busy = true; M.error = '';
     timer = setTimeout(async () => {
       const own = more.from || more.fill || !M.faces.size;  // the server then says which faces it is
-      const body = { ...choices(), id: M.id, kind: M.kind, typed: M.typed, line: M.line, ...more };
+      const body = { ...choices(), id: M.id, kind: M.kind, typed: M.typed, line: M.line, by_hand: M.hand, side: M.side, ...more };
       if (M.faces.size && !more.from) body.faces = packed(M.faces);
       if (!body.from && !body.faces && (M.asked || !M.id)) {  // nothing is marked, or no longer
         M.busy = false; M.got = null; ghost(null); changed(); return;
@@ -171,45 +191,68 @@ export function detailEditor({ THREE, P, object, ask, len, unit, mm, size, colou
 
   // ------------------------------------------------------------ the panel
   function html() {
-    const g = M.got, p = g?.part, any = M.faces.size > 0, touch = P.onPhone();
+    const g = M.got, any = M.faces.size > 0, touch = P.onPhone(), where = !paged() || M.page === 'where', what = !paged() || M.page === 'what';
     const tool = (k, l) => `<button type="button" data-tool="${k}" aria-selected="${M.tool === k}">${l}</button>`;
-    const kinds = Object.entries(DETAIL).map(([k, [name]]) => {
-      const x = g?.kinds[k];
-      return `<button type="button" class="sh-shape" data-kind="${k}" aria-pressed="${g?.kind === k}" ${x?.score ? '' : 'disabled'}><svg viewBox="0 0 24 24" aria-hidden="true">${LOOK[k]}</svg><span>${name}<small>${
-        !x ? '' : x.score ? `${g.suggested === k ? '<b>best match</b>, ' : ''}explains ${Math.round(100 * x.score)}% of it` : x.why.text}</small></span></button>`;
-    }).join('');
     return `<h3 class="sh-first">${M.id ? 'Change a detail' : 'Add a detail'}</h3>
-      <div class="pghint">${any ? 'The marked area is coloured on your scan. Correct it if it takes in too much or too little.' : `${touch ? 'Draw with one finger' : 'Brush'} over what matters on the scan: one face or bump at a time. ${touch ? 'Two fingers move the view.' : 'Beside the model, a drag turns the view.'}`}</div>
+      ${paged() ? `<div class="modes wide" id="shPage" role="group" aria-label="Where it is, or what it is"><button type="button" data-page="where" aria-selected="${where}">1. Where</button><button type="button" data-page="what" aria-selected="${what}" ${any || g?.why || M.from || M.id ? '' : 'disabled'}>2. What</button></div>` : ''}
+      ${!where ? '' : `<div class="pghint">${any ? 'The marked area is coloured on your scan. Correct it if it takes in too much or too little.' : `${touch ? 'Draw with one finger' : 'Brush'} over what matters on the scan: one face or bump at a time. ${touch ? 'Two fingers move the view.' : 'Beside the model, a drag turns the view.'}`}</div>
       <div class="modes wide" id="shTool" role="group" aria-label="Brush">${tool('add', 'Mark')}${tool('take', 'Erase')}${tool('turn', 'Turn the view')}</div>
       <label class="sh-wide">Brush <input type="range" id="shWide" min="0.008" max="0.1" step="0.002" value="${M.wide}" aria-label="Brush size"></label>
       <div class="btns sh-tools"><button type="button" class="btn" data-mark="fill" ${any ? '' : 'disabled'} title="take in the rest of the detail the marked area is on">Fill to its edges</button>
-        <button type="button" class="btn" data-mark="undo" ${M.undo.length ? '' : 'disabled'}>Undo</button><button type="button" class="btn" data-mark="clear" ${any ? '' : 'disabled'}>Clear</button></div>
-      <h3>What is it?</h3>
-      ${g?.why ? `<div class="sh-note warn" id="shNoFit"><b>${g.why.what === 'none' ? 'No clean shape fits this area.' : 'Nothing to add yet:'}</b> ${g.why.what === 'none' ? 'Mark a simpler part of it, or leave it out.' : `${g.why.text}.`}</div>` : ''}
-      <div class="sh-shapes" id="shKinds">${kinds}</div>
-      ${p ? result(p) : ''}
+        <button type="button" class="btn" data-mark="undo" ${M.undo.length ? '' : 'disabled'}>Undo</button><button type="button" class="btn" data-mark="clear" ${any ? '' : 'disabled'}>Clear</button></div>`}
+      ${!what ? '' : `${paged() ? '' : '<h3>What is it?</h3>'}${M.hand ? byHand(g) : measured(g, any)}`}
       <div class="muted" id="shBusy">${M.busy ? 'measuring…' : ''}</div>
+      ${M.bad ? '<div class="sh-note warn">A size is a number above 0.</div>' : ''}
       ${M.error ? `<div class="sh-note warn">${M.error.replace(/</g, '&lt;')}</div>` : ''}
-      <div class="btns or-save"><button type="button" class="btn primary" data-mark="keep" ${p && !M.busy ? '' : 'disabled'}>${M.id ? 'Keep the change' : 'Add to the model'}</button><button type="button" class="btn" data-mark="cancel">Cancel</button></div>`;
+      <div class="btns or-save sh-stick">${what ? `<button type="button" class="btn primary" data-mark="keep" ${g?.part && !M.busy ? '' : 'disabled'}>${M.id ? 'Keep the change' : 'Add to the model'}</button>` : `<button type="button" class="btn primary" data-page="what" ${any ? '' : 'disabled'}>Next: what is it?</button>`}<button type="button" class="btn" data-mark="cancel">Cancel</button></div>`;
   }
+  function measured(g, any) {  // the usual way: what the scan shows, and whether each shape fits it
+    const row = ([k, [name]]) => {
+      const x = g?.kinds[k];
+      return `<button type="button" class="sh-shape" data-kind="${k}" aria-pressed="${g?.kind === k}" ${x?.score ? '' : 'disabled'}><svg viewBox="0 0 24 24" aria-hidden="true">${LOOK[k]}</svg><span>${name}<small>${
+        !x ? '' : x.score ? `${g.suggested === k ? '<b>best match</b>, ' : ''}explains ${Math.round(100 * x.score)}% of it` : x.why.text}</small></span></button>`;
+    };
+    const all = Object.entries(DETAIL).filter(([k]) => k !== 'slot'), none = g?.why?.what === 'none', fold = paged() && g && (g.part || none);
+    const first = fold ? all.filter(([k]) => g.part && k === g.kind) : all, rest = fold ? all.filter((x) => !first.includes(x)) : [];
+    return `${g?.why ? `<div class="sh-note warn" id="shNoFit"><b>${none ? 'No clean shape fits this area.' : 'Nothing to add yet:'}</b> ${none ? 'Mark a simpler part of it, leave it out, or give its sizes yourself.' : `${g.why.text}.`}</div>` : ''}
+      <div class="sh-shapes" id="shKinds">${g?.why && !Object.keys(g.kinds).length ? '' : first.map(row).join('')}${rest.length ? `<details id="shOthers" ${M.others ? 'open' : ''}><summary>${none ? 'Why each shape does not fit' : 'Other shapes'}</summary>${rest.map(row).join('')}</details>` : ''}</div>
+      ${g?.part ? result(g.part) : ''}
+      ${any && g && !M.busy ? `<div class="sh-given">${g.part ? '<span class="muted">None of these?</span> ' : ''}<button type="button" class="btn" data-mark="hand">Type all its sizes…</button></div>` : ''}`;
+  }
+  function byHand(g) {  // the second step: the scan only says where, and which side if it shows one
+    const x = g?.given, kind = g?.kind || M.kind, side = x ? x.side : M.side, now = Object.fromEntries((g?.part?.measures || []).map((m) => [m.key, m]));
+    const rows = HAND[kind][1].map((key) => now[key] || { key, value: 0, pm: 0, typed: !!M.typed[key] });
+    return `<div class="sh-note" id="shHand"><b>Not measured from the scan:</b> exactly what you type, where you marked it. <button type="button" class="sh-link" data-mark="measure">Measure it instead</button></div>
+      ${g?.why ? `<div class="sh-note warn" id="shNoFit"><b>Nothing to add yet:</b> ${g.why.text}.</div>` : ''}
+      <div class="modes wide" id="shHandKinds" role="group" aria-label="What it is">${Object.entries(HAND).map(([k, [name]]) => `<button type="button" data-kind="${k}" aria-selected="${kind === k}">${name}</button>`).join('')}</div>${kind === 'slot' ? '<div class="muted">With round ends. Its length is from end to end.</div>' : ''}
+      ${!x ? '' : x.shown ? `<div class="sh-fact" id="shSide"><b>${side === 'add' ? 'Adds' : 'Cuts'}</b> · your scan ${side === 'add' ? 'stands out' : 'goes in'} a little here</div>`
+        : `<div class="sh-fact" id="shSide">Your scan shows no clear dent or bump here, so say which it is:</div><div class="modes wide" id="shWhich" role="group" aria-label="Does it go in or stand out"><button type="button" data-side="subtract" aria-selected="${side === 'subtract'}">It goes in</button><button type="button" data-side="add" aria-selected="${side === 'add'}">It stands out</button></div>`}
+      <div class="sh-sizes" id="shSizes">${sizeRows(rows, M.typed, side, units())}</div>
+      ${x ? `<div class="muted" id="shAcross">${x.need.length ? 'Type all of them. ' : side ? '' : '<b>Choose above whether it goes in or stands out.</b> '}Your mark is about ${len(x.across[0], x.across[0] / 5)} × ${len(x.across[1], x.across[1] / 5)}, as a rough guide.${side === 'subtract' ? ' Deeper than the wall makes a hole right through.' : ''}</div>` : ''}
+      ${g?.part && (M.line != null || g.part.notes.length) ? lineUp(g.part) : ''}`;
+  }
+  const units = () => ({ len, unit: unit(), mm: mm(), size: size() });
+  const lineUp = (p, off) => `<label class="sh-show"><input type="checkbox" id="shLine" ${off || M.line === false ? '' : 'checked'}> Line it up with the model</label>
+      <div class="muted" id="shLined">${off ? `It is ${off.angle.toFixed(1)}° off in the scan, more than its roughness explains, so it stays as measured. Tick this if you know it is straight.` : p.notes.map((n) => said(n, len)).join(', ')}</div>`;
   function result(p) {
     const out = p.op === 'add', side = p.notes.find((n) => ['parallel', 'square', 'turned', 'kept'].includes(n.what)), off = p.notes.find((n) => n.what === 'kept');
-    const shown = (x) => (x * (mm() || 100 / size())).toFixed(2).replace(/\.?0+$/, '');
-    const value = (x) => { const t = M.typed[x.key]; return !t ? '' : t.unit === unit() ? t.value : shown(x.value); };
-    const rows = p.measures.map((x) => `<label class="sh-size"><span>${sizeName(x.key, p.op)}</span><input type="text" inputmode="decimal" autocomplete="off" data-size="${x.key}" value="${value(x)}" placeholder="${len(x.measured, x.pm).split(' ')[0]}"><i>${unit()}</i>
-      <small>${x.typed ? '<b>typed</b>, ' : ''}measured ${len(x.measured, x.pm)} ± ${len(x.pm, x.pm)}</small></label>`).join('');
     return `<div class="sh-fact" id="shSide"><b>${out ? 'Adds' : 'Cuts'}</b> · in your scan it ${out ? 'stands out of the model' : 'goes into the model'}, up to ${len(p.high, p.rough)}</div>
-      <div class="sh-sizes" id="shSizes">${rows}</div>
+      <div class="sh-sizes" id="shSizes">${sizeRows(p.measures, M.typed, p.op, units())}</div>
       <div class="muted">Empty: as measured. Type what you know, by a caliper for example${out ? '' : '; deeper than the wall makes a hole right through'}.${p.measures.some((x) => x.key === 'height') && out ? ' How far it stands out is taken at its middle.' : ''}</div>
-      ${side || M.line != null ? `<label class="sh-show"><input type="checkbox" id="shLine" ${off || M.line === false ? '' : 'checked'}> Line it up with the model</label>
-      <div class="muted" id="shLined">${off ? `It is ${off.angle.toFixed(1)}° off in the scan, more than its roughness explains, so it stays as measured. Tick this if you know it is straight.` : p.notes.map((n) => said(n, len)).join(', ')}</div>` : ''}
+      ${side || M.line != null ? lineUp(p, off) : ''}
       ${p.warn.map((w) => `<div class="sh-note warn" data-warn="${w.what}">${w.text}</div>`).join('')}`;
   }
 
   function click(e) {
+    if (M) M.bad = false;
     const kind = e.target.closest('[data-kind]')?.dataset.kind, tool = e.target.closest('[data-tool]')?.dataset.tool, what = e.target.closest('[data-mark]')?.dataset.mark;
+    const page = e.target.closest('[data-page]')?.dataset.page, side = e.target.closest('[data-side]')?.dataset.side, back = e.target.closest('[data-back]')?.dataset.back;
+    if (page) { M.page = page; show(null); hold(false); changed(`#shPage [data-page=${page}]`); P.home.closest('.pvside')?.scrollTo(0, 0); return; }
+    if (side) { M.side = side; request(); changed(`[data-side=${side}]`); return; }
+    if (back) { delete M.typed[back]; request(); changed(`[data-size=${back}]`); return; }
     if (tool) { M.tool = tool; show(null); if (tool === 'turn') hold(false); changed(`[data-tool=${tool}]`); }
     else if (kind) { M.kind = kind; request(); changed(`[data-kind=${kind}]`); }
+    else if (what === 'hand' || what === 'measure') { M.hand = what === 'hand'; M.kind = M.hand ? 'circle' : null; M.line = null; M.got = null; ghost(null); request(); changed('#shHandKinds button'); if (paged()) P.home.closest('.pvside')?.scrollTo(0, 0); }
     else if (what === 'fill') { undoable(); request({ fill: true }); changed(); }
     else if (what === 'undo') { M.faces = M.undo.pop(); tint(); M.got = null; ghost(null); request(); changed('[data-mark=undo]'); }
     else if (what === 'clear') { undoable(); M.faces = new Set(); M.got = null; ghost(null); tint(); changed(); }
@@ -217,14 +260,12 @@ export function detailEditor({ THREE, P, object, ask, len, unit, mm, size, colou
     else if (what === 'keep') keep();
   }
   function input(e) {
-    const key = e.target.dataset.size;
     if (e.target.id === 'shWide') { M.wide = Number(e.target.value); return; }
-    if (key) {
-      const text = e.target.value.trim().replace(',', '.'), value = Number(text), was = M.typed[key]?.value;
-      if (text && !(value > 0)) { if (e.type === 'change') { M.error = 'A size is a number above 0.'; changed(); } return; }
-      if (text ? value === was : was === undefined) return;
-      if (text) M.typed[key] = { value, unit: unit() }; else delete M.typed[key];
-      request({}, 400);  // as it is typed; nothing is drawn again until the answer, so a click on a button meanwhile is not lost
+    if (e.target.dataset.size) {
+      const got = typedSize(e, M.typed, unit());
+      M.bad = got === null;  // apart from `error`, which an answer on its way clears
+      if (M.bad && e.type === 'change') changed();
+      if (got) request({}, 400);  // as it is typed; nothing is drawn again until the answer, so a click on a button meanwhile is not lost
       return;
     }
     if (e.type !== 'change') return;
@@ -235,11 +276,12 @@ export function detailEditor({ THREE, P, object, ask, len, unit, mm, size, colou
     const now = ++turn; M.busy = true; changed();
     const g = M.got, typed = Object.fromEntries(g.part.measures.filter((x) => x.typed && M.typed[x.key]).map((x) => [x.key, M.typed[x.key]]));
     try {
-      const d = await ask('/detail', { ...choices(), id: M.id, kind: g.kind, typed, line: M.line, faces: packed(M.faces) });
+      const d = await ask('/detail', { ...choices(), id: M.id, kind: g.kind, typed, line: M.line, by_hand: M.hand, side: g.given?.side ?? null, faces: packed(M.faces) });
       if (now === turn && M) done(d);
     } catch (e) { if (now === turn && M) { M.busy = false; M.error = e.message; changed(); } }
   }
 
+  P.home.addEventListener('toggle', (e) => { if (M && e.target.id === 'shOthers') M.others = e.target.open; }, true);
   return { start, stop, html, build, click, input, drop, get on() { return !!M; }, get colour() { return M?.colour; }, get part() { return M?.got?.part; } };
 }
 
