@@ -32,9 +32,10 @@ jobs:
         with:
           node-version: "24"
 
-      # Open3D's wheel links libGL and libgomp even when nothing is drawn.
+      # Open3D's wheel links libGL and libgomp even when nothing is drawn. ffmpeg makes the film of the test that
+      # prepares a video in the runner's own Google Chrome (tests/browser/test_fast_upload.py).
       - name: System libraries
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libgl1 libegl1 libgomp1
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libgl1 libegl1 libgomp1 ffmpeg
 
       # The tested versions first (requirements-lock.txt), then this checkout itself, editable and
       # without dependencies, so the tests import the code under review and not another copy.
