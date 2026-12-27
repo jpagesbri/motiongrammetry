@@ -15,6 +15,7 @@ from motiongrammetry.workspace import Workspace  # noqa: E402
 from scan_fixture import KEYFRAMES, SCAN  # noqa: E402
 from test_phone import ALL, Job, browser_context_args, fits, home, menu, progress, size, video  # noqa: E402, F401
 from test_phone_capture import FAST, SIDE, judged  # noqa: E402
+from test_resume import until  # noqa: E402
 
 
 def added(app, state="in", name=SCAN):
@@ -121,7 +122,7 @@ def test_the_menu_adds_a_video_and_lists_them(page, app):
     fits(page, "taking one out")
     page.locator(".mp-sheet [data-button='0']").tap()
     page.wait_for_function("(n) => fetch(`/api/workspaces/${n}/state`).then((r) => r.json()).then((s) => s.videos.length === 1)", arg=SCAN)
-    assert len(list((app.root / SCAN / "frames").iterdir())) == KEYFRAMES
+    until(lambda: len(list((app.root / SCAN / "frames").iterdir())) == KEYFRAMES)  # its pictures go just after it leaves the list
     page.reload()
     page.locator("#mpMenu").tap()
     expect(page.locator(".mp-sheet .mp-item", has_text=re.compile(r"^\s*Videos"))).to_have_count(0)  # one video: as ever
