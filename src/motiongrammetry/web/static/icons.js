@@ -11,6 +11,12 @@
 const NAMES = ['eye', 'help-circle', 'clock-exclamation', 'player-skip-back', 'player-track-prev', 'player-play', 'player-pause',
   'player-track-next', 'player-skip-forward', 'rotate-3d', 'ruler-measure', 'cube'];
 
+// The app's icon without its tile: app-icon.svg, cut to the cube.
+export const MARK = `<svg class="mark" viewBox="100 86 312 318" aria-hidden="true">
+  <path fill="#5aa9ff" d="M256.0 94.0L403.2 179.0L256.0 264.0L108.8 179.0Z"/>
+  <path fill="#eef2fa" d="M108.8 195.0L256.0 280.0L256.0 354.8L161.8 300.4L161.8 395.6L108.8 365.0Z"/>
+  <path fill="#a9b6cc" d="M403.2 195.0L256.0 280.0L256.0 354.8L350.2 300.4L350.2 395.6L403.2 365.0Z"/></svg>`;
+
 const svgs = {};
 
 /** Get more icons, for what not every page load needs (phone.js): then icon() has them. */
