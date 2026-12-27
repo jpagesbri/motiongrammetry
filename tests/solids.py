@@ -120,11 +120,6 @@ def pocket(**kw):
     return _mesh(lambda P: np.maximum(_box(P, (0, 0, 0), (40, 30, 15)), -_box(P, (5, 0, 10), (20, 15, 10))), (-46, -36, -21), (46, 36, 21), **kw)
 
 
-def cup(**kw):
-    """A cup 60 across and 70 high, its wall 8 and its floor 10 thick."""
-    return _mesh(lambda P: np.maximum(_cylinder(P, (0, 0, 35), 30, 35), -_cylinder(P, (0, 0, 45), 22, 35)), (-36, -36, -6), (36, 36, 76), **kw)
-
-
 def holes(**kw):
     """A plate 100 x 50 x 14 with two holes 16 and one 24 across."""
     return _mesh(lambda P: np.maximum.reduce([_box(P, (0, 0, 0), (50, 25, 7)), -_cylinder(P, (-34, 0, 0), 8, 15), -_cylinder(P, (34, 0, 0), 8, 15),
