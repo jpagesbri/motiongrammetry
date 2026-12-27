@@ -314,7 +314,7 @@ def test_the_server_works_details_out_keeps_them_and_refuses_what_makes_no_sense
     assert call(url + "/details", "POST", b)[1]["details"][0]["part"]["use"] is True
     assert call(url + "/build", "POST", {"tidy": True, "parts": {**b["parts"], "u1": "in"}})[0] == 200
     end = time.monotonic() + 60
-    while call(url)[1]["model"] is None and time.monotonic() < end:
+    while call(url + "/job")[1]["job"]["status"] == "running" and time.monotonic() < end:
         time.sleep(0.2)
     assert [p["id"] for p in mine(call(url)[1]["model"])] == ["u1"]
     now = time.time_ns()
