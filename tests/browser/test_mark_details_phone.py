@@ -8,10 +8,10 @@ from playwright.sync_api import expect  # noqa: E402
 
 from test_find_shapes import painted  # noqa: E402
 from test_find_shapes_phone import open_panel  # noqa: E402
+from test_mark_details import details, marking, measured  # noqa: E402
 from test_navigation import camera  # noqa: E402
 from test_phone import browser_context_args, fits, size  # noqa: E402,F401
 from test_phone_touch import middle  # noqa: E402
-from test_shape_details import details, marking, measured  # noqa: E402
 from ui import Fingers  # noqa: E402
 
 
