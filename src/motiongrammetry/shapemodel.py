@@ -9,6 +9,9 @@ list and the scan's mesh alone, so a list from elsewhere, or edited, builds too.
   parts.bin       which part each of its faces comes from (uint16, places in the list)
   surfaces.bin    which surface each face of the scan's mesh was taken for (uint16, its place + 1; 0: none)
   deviation.bin   how far each face of the scan's mesh is from the solid (float32; above 0: outside it)
+  areas.bin       which area that is not in the model each face of the scan's mesh is in (uint16, its place + 1; 0: none)
+
+The user's own details (shapemarks.py) are parts of that list too, with ``origin`` "user".
 
 The scan's own mesh is only read. Lengths are the reconstruction's units, so the real size is applied when they are shown or
 exported (exports.py). The model is outdated once that mesh changes or another search gives other shapes.
@@ -28,7 +31,7 @@ from . import shapes
 from .workspace import Workspace
 
 MODEL = "model.json"
-BUILD = 2  # bump when a model made earlier would come out otherwise: it is outdated
+BUILD = 3  # bump when a model made earlier would come out otherwise: it is outdated
 CHOICES = ("in", "out")  # what the user decides; whether a part adds or cuts is the scan's to say: which side of it is solid
 
 
@@ -56,6 +59,8 @@ def outdated(ws: Workspace, m: dict, found: dict | None = None) -> str | None:
         return why
     if m.get("build") != BUILD:
         return "the way models are built changed since"
+    if m.get("mm") and m["mm"] != shapes.real_size(ws):
+        return "the real size changed since, and some sizes were typed in mm"
     found = found or shapes.load(ws)
     return "the shapes were found again since, and came out different" if found and _digest(found) != m["digest"] else None
 
@@ -133,6 +138,9 @@ def build(ws: Workspace, m: dict, on: np.ndarray, progress=None) -> dict:
     (root / name / "parts.bin").write_bytes(place[of].astype("<u2").tobytes())
     (root / name / "surfaces.bin").write_bytes(on.astype("<u2").tobytes())
     (root / name / "deviation.bin").write_bytes((each * size).astype("<f4").tobytes())
+    area = np.zeros(len(f), np.uint16)
+    area[(np.arange(len(f)) if s.parent is None else s.parent)[part >= 0]] = part[part >= 0] + 1
+    (root / name / "areas.bin").write_bytes(area.astype("<u2").tobytes())
     m = {**m, "build": BUILD, "folder": name, "cameras": cameras, "solid": about,
          "deviation": {"typical": float(typical * size), "most": float(most * size), "limit": sf.ABSORB * tol * size, "near": sf.LOOSE * tol * size,
                        "within": float(s.FA[off < sf.LOOSE * tol].sum()), "far": float(s.FA[far].sum()), "bare": float(bare.mean())},
@@ -146,18 +154,39 @@ def build(ws: Workspace, m: dict, on: np.ndarray, progress=None) -> dict:
     return m
 
 
-def make(ws: Workspace, tidy: bool = True, use: dict | None = None, progress=None) -> dict:
-    """Build the model from the shapes last found, as proposed or with the user's choices."""
+def ready(ws: Workspace) -> dict:
+    """The shapes last found, or why nothing can be made of them now."""
     found = shapes.load(ws)
     if found is None:
-        raise RuntimeError("no shapes yet: find them first")
+        raise FileNotFoundError("shapes (find them first)")
     why = shapes.outdated(ws, found)
     if why:
         raise RuntimeError(f"the shapes are out of date ({why}): find them again")
     if not found["suits"]:
         raise RuntimeError("simple shapes don't suit this scan, so there is nothing to build a model from")
-    m = choose(found, tidy, use)
-    return build(ws, m, rest_on(found, m["surfaces"], shapes.labels(ws, found)), progress)
+    return found
+
+
+def make(ws: Workspace, tidy: bool = True, use: dict | None = None, progress=None) -> dict:
+    """Build the model from the shapes last found, as proposed or with the user's choices, and the details the user marked."""
+    from . import shapemarks
+
+    found = ready(ws)
+    mine = shapemarks.ids(ws)
+    m = choose(found, tidy, {k: x for k, x in (use or {}).items() if k not in mine})
+    shapemarks.used(ws, {k: x for k, x in (use or {}).items() if k in mine})
+    on = rest_on(found, m["surfaces"], shapes.labels(ws, found))
+    details = shapemarks.settle(shapemarks.ground(ws, found), m, shapemarks.load(ws)["list"], shapes.real_size(ws)) if mine else []
+    m["missing"] = [{"id": x["id"], "why": x["why"]} for x in details if x["use"] and not x["part"]]
+    for x in details:
+        if x["part"]:
+            m["parts"].append({k: y for k, y in x["part"].items() if k != "drawn"})
+            m["surfaces"].append(x["surface"])
+            on = on.copy()
+            on[x["faces"]] = len(m["surfaces"])
+    if any(y["typed"] and y.get("unit") == "mm" for x in details if x["part"] and x["use"] for y in x["part"]["measures"]):
+        m["mm"] = shapes.real_size(ws)
+    return build(ws, m, on, progress)
 
 
 def state(ws: Workspace, found: dict | None) -> dict:
@@ -207,14 +236,18 @@ def report(m: dict, mm: float | None) -> str:
     lines.append("Parts:")
     for p in m["parts"]:
         x = surfaces[p["on"][0]]
-        if p["type"] == "block":
+        if "measures" in p:
+            what = f"your detail: {detail_text(p, t)}"
+        elif p["type"] == "block":
             what = f"Block {' x '.join(t(y) for y in p['sizes'])} of flat faces {', '.join(p['on'])}"
         else:
             pm = x["plus_minus"]
             what = f"{shapes.KIND[p['type']]} {p['on'][0]}: diameter {t(2 * p['radius'], pm)}" + (f" ± {t(pm, pm)}" if pm else "")
             what += f", length {t(p['length'], x['error'])}" if p["type"] == "cylinder" else ""
         does = "adds" if p["op"] == "add" else "cuts"
-        lines.append(f"  {p['id']}  {does if p['use'] else 'left out':8s}  {what}" + ("" if p["use"] else f" ({does})") + "".join(f"\n{'':16s}{why_text(w)}" for w in p["why"]))
+        lines.append(f"  {p['id']}  {does if p['use'] else 'left out':8s}  {what}" + ("" if p["use"] else f" ({does})") + "".join(f"\n{'':16s}{why_text(w)}" for w in p["why"]) + "".join(f"\n{'':16s}{w['text']}" for w in p.get("warn", [])))
+    for x in m.get("missing", []):
+        lines.append(f"  {x['id']}  not in it  your detail: {x['why']['text']}")
     s, d = m["solid"], m["deviation"]
     k = (mm or 100 / m["size"]) ** 3
     lines.append(f"\nA closed solid of {s['faces']:,} faces, volume {s['volume'] * k / (1000 if mm else 1):.4g} {'cm³' if mm else 'u³'}"
@@ -239,6 +272,15 @@ def note_text(n: dict, t) -> str:
     return {"joined": "joined into one", "flat": "taken as flat", "coaxial": f"put on the axis of {n.get('to')} (was {by} off)",
             "parallel": f"made parallel to {n.get('to')} (was {by} off)", "square": f"made square to {n.get('to') or 'the others'} (was {by} off)",
             "same": f"given the radius of {n.get('to')} (was {by} off)", "level": f"put level with {n.get('to')} (was {by} off)"}[n["what"]]
+
+
+NAMES = {"rectangle": ("block", "rectangular pocket"), "circle": ("round peg", "round hole"), "cylinder": ("cylinder", "hollow cylinder"), "sphere": ("sphere", "hollow sphere")}
+
+
+def detail_text(p: dict, t) -> str:
+    cuts = p["op"] == "subtract"
+    size = lambda y: f"{('depth' if cuts else 'stands out') if y['key'] == 'height' else y['key']} {t(y['value'], 0 if y['typed'] else y['pm'])}" + (" (typed)" if y["typed"] else f" ± {t(y['pm'], y['pm'])}")  # noqa: E731
+    return f"{NAMES[p['kind']][cuts]}, {', '.join(size(y) for y in p['measures'])}"
 
 
 def was_text(x: dict, t) -> str:

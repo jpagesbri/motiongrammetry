@@ -22,7 +22,7 @@ from .workspace import Workspace
 log = logging.getLogger(__name__)
 
 FOLDER, RESULT = "shapes", "shapes.json"
-BUILD = 2  # bump when the search changes: earlier results are outdated
+BUILD = 3  # bump when the search changes: earlier results are outdated
 TOLERANCES = (0.1, 1.0)  # % of the object's size
 DEFAULT_TOLERANCE = 0.4
 # A face's label: 2k matched by shape k, 2k + 1 absorbed by it, LEFT + j in leftover j, BITS in one too small to list
@@ -307,16 +307,22 @@ def outdated(ws: Workspace, d: dict) -> str | None:
     return mesh_changed(ws, d["mesh"]) or ("the way shapes are found changed since" if d.get("build") != BUILD else None)
 
 
+def real_size(ws: Workspace) -> float | None:
+    """Millimetres per unit, unless there is no real size or the mesh is of earlier cameras than the ones it was set on."""
+    src = source(ws)
+    return None if src and made_before_cameras(ws, src[0]) else mm_per_unit(ws)
+
+
 def state(ws: Workspace) -> dict:
     """For the page: the shapes last found, whether they still apply, the real size as it is now, and the model built from them."""
-    from . import shapemodel
+    from . import shapemarks, shapemodel
 
     d, src = load(ws), source(ws)
     if d and d.get("cameras") != _cameras(ws):  # the photos' cameras are not the ones they were looked up with
         d["leftovers"] = [{**x, "photos": []} for x in d["leftovers"]]
     behind = bool(src and made_before_cameras(ws, src[0]))
     return {"available": src is not None, "source": src[1] if src else None, "result": d,
-            "outdated": outdated(ws, d) if d else None, "mm_per_unit": None if behind else mm_per_unit(ws), "behind": behind,
+            "outdated": outdated(ws, d) if d else None, "mm_per_unit": real_size(ws), "behind": behind, "details": shapemarks.brief(ws),
             "default_tolerance": DEFAULT_TOLERANCE, **shapemodel.state(ws, d)}
 
 

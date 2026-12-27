@@ -55,6 +55,7 @@ class Surface:
     pairs: np.ndarray
     area: float = 1.0       # of the whole, in units of size²
     parent: np.ndarray | None = None  # face -> face of the mesh given, when large ones were split
+    corners: np.ndarray | None = None  # the faces' corners, on the scan itself
 
 
 @dataclass
@@ -128,7 +129,7 @@ def surface(v: np.ndarray, f: np.ndarray, cells: int = CELLS) -> Surface:
     X, N = mean(fs), mean(n)
     N /= np.maximum(np.linalg.norm(N, axis=1), 1e-12)[:, None]
     pairs = cKDTree(X).query_pairs(1.9 * h, output_type="ndarray")
-    return Surface(size, centre, v[f].mean(1), fs, n, a, cell, X, N, A, h, pairs, float(area), parent)
+    return Surface(size, centre, v[f].mean(1), fs, n, a, cell, X, N, A, h, pairs, float(area), parent, v[f])
 
 
 # ---- one shape --------------------------------------------------------------------------------
