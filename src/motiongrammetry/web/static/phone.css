@@ -278,6 +278,7 @@ body .cpv-map, body .cpv-strip { touch-action: none; }
 .sh-show { min-height: 48px; font-size: 15px; }
 .sh-tol select { min-height: 48px; font-size: 16px; } #shFind { flex: 1; }
 .sh-use { min-height: 48px; padding: 0 8px 0 0; gap: 0; font-size: 15px; } .sh-tidied, .sh-tidied summary, .sh-scale { font-size: 15px; } .sh-tidied summary { min-height: 44px; } #shBuild { flex: 1; }
+.sh-shape { min-height: 52px; font-size: 15px; } .sh-wide, .sh-fact, .sh-size, .sh-own { font-size: 15px; } .sh-wide input { min-height: 48px; } .sh-size { grid-template-columns: 90px minmax(0, 1fr) 30px; } .sh-size input { min-height: 48px; font-size: 16px; } #shTool button { min-height: 44px; font-size: 15px; } .sh-own { margin-left: 4px !important; }
 .sh-nav .btn { min-width: 48px; } .sh-photo { padding-left: 4px; }
 .sz-form { font-size: 15px; gap: 10px; }
 .sz-form input, .sz-form select { min-height: 48px; font-size: 16px; }
