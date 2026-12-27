@@ -10,7 +10,7 @@ a piece says its offset, a wrong one is a 409 with the right one, a new request 
 plain JSON and PUT, which is all that the app's own pages need:
 
   POST /api/workspaces               {"name", "upload": {...}}: a new scan and its upload, or neither
-  POST /api/workspaces/<ws>/upload   {"key", "name", "size", "sample", "replace", "instead"} starts, or continues
+  POST /api/workspaces/<ws>/upload   {"key", "name", "size", "sample", "replace", "instead", "prepared"} starts, or continues
                                      the same video; {"key"} says how much has arrived; {"id"} finishes one that
                                      has all its bytes. Answers {"id", "offset", "size", "done"}. With "add": true it
                                      goes beside the scan's videos, not in the place of one (videos.py)
@@ -27,6 +27,12 @@ file in one page, so its pieces can only differ in how late they come, which the
 What is sent: the video's name, its size and ``sample``, 12 bits of 16 kB spread over all of it. An upload
 goes on only with the same three, and the parts of the sample that have already arrived must be what is
 stored.
+
+"prepared", from a page that made the video smaller before sending it (static/prepare.js): {"version": "fast", and the
+original's "name", "size" and "id" (64 hex digits that the page works out from it)}. What is sent then is the smaller file. The
+scan keeps the version, to show how its video was sent, and the page finds by the id which video to choose again. Made
+again, the smaller file can have other bytes: with "instead" and "restart": true it starts over in the place of the one
+that stopped, and is for the same as that one was ("replace", "add", "then").
 """
 
 from __future__ import annotations
@@ -57,6 +63,8 @@ QUIET = 20                # s without a byte: whoever was sending is gone, or wa
 PART, RECORD = "upload.part", "upload.json"
 SAMPLES, SAMPLE = 12, 16384  # as in static/upload.js
 KEY_RE = re.compile(r"[A-Za-z0-9]{16,64}")
+VERSIONS = ("fast",)      # how a page can have prepared a video; without one it is the original
+ID_RE = re.compile(r"[0-9a-f]{64}")
 
 
 class Refused(Exception):
@@ -176,7 +184,7 @@ class Uploads:
         up = self.get(ws)
         if not up:
             return None
-        return {"id": up["id"], "name": up["name"], "size": up["size"], "offset": self.have(ws), "active": self.active(ws),
+        return {"id": up["id"], "name": up["name"], "size": up["size"], "offset": self.have(ws), "active": self.active(ws), "prepared": up.get("prepared"),
                 "until": self._last(ws) + KEEP, "only": self._only_this(ws, up)}  # only: discarding it takes the scan too
 
     def _last(self, ws: Workspace) -> float:
@@ -241,7 +249,18 @@ class Uploads:
         if len(data) != sum(b - a for a, b in spans):
             raise ValueError("the upload's sample of the video is not the right one")
         return {"key": key, "name": video_name(body.get("name")), "size": size, "sample": data, "spans": spans,
-                "replace": body.get("replace") is True, "add": body.get("add") is True, "instead": body.get("instead"), "then": Uploads._then(body.get("then"))}
+                "replace": body.get("replace") is True, "add": body.get("add") is True, "instead": body.get("instead"), "restart": body.get("restart") is True,
+                "then": Uploads._then(body.get("then")), "prepared": Uploads._prepared(body.get("prepared"))}
+
+    @staticmethod
+    def _prepared(said) -> dict | None:
+        if said is None:
+            return None
+        if (not isinstance(said, dict) or set(said) != {"version", "name", "size", "id"} or said["version"] not in VERSIONS
+                or not isinstance(said["name"], str) or type(said["size"]) is not int or not 0 < said["size"] < 10 ** 18
+                or not isinstance(said["id"], str) or not ID_RE.fullmatch(said["id"])):
+            raise ValueError("prepared must say the version, and the name, size and id of the original")
+        return {**said, "name": video_name(said["name"])}
 
     @staticmethod
     def _then(then) -> dict | None:
@@ -291,6 +310,8 @@ class Uploads:
                 return self._where(ws, body)
             want, up, freed = self._asked(body), self.get(ws), 0
             if up and want["instead"] == up["id"]:  # you were asked: this video instead of the one that stopped
+                if want["restart"]:  # the same video, prepared again: for what the stopped one was
+                    want |= {"replace": bool(up["replace"]), "add": bool(up.get("add")), "then": want["then"] or up.get("then")}
                 freed, fresh, up = self.have(ws), up.get("fresh"), None
             else:
                 fresh = False
@@ -322,7 +343,8 @@ class Uploads:
 
     def _start(self, ws: Workspace, want: dict, fresh: bool) -> dict:
         up = {"id": secrets.token_hex(8), "key": want["key"], "name": want["name"], "size": want["size"],
-              "fingerprint": _hash(want["sample"]), "replace": want["replace"], "add": want["add"], "fresh": bool(fresh), "then": want["then"]}
+              "fingerprint": _hash(want["sample"]), "replace": want["replace"], "add": want["add"], "fresh": bool(fresh), "then": want["then"],
+              **({"prepared": want["prepared"]} if want["prepared"] else {})}
         self._save(ws, up)
         self.app.set_meta(ws, upload_removed=None)
         return self._answer(ws, up)
@@ -442,10 +464,12 @@ class Uploads:
             dst = app.free_name(ws, up["name"])
             self._save(ws, up | {"into": dst.name})  # see get()
             part.replace(dst)
+            version = (up.get("prepared") or {}).get("version")
             if add:
-                app.videos.take(ws, dst, uploaded=up["key"])
+                app.videos.take(ws, dst, version, uploaded=up["key"])
             else:
-                app.set_meta(ws, video=str(dst.relative_to(ws.root)), uploaded=up["key"], video_removed=None, **({"added": None} if app.videos.added(ws) else {}))
+                app.set_meta(ws, video=str(dst.relative_to(ws.root)), uploaded=up["key"], video_removed=None, **({"added": None} if app.videos.added(ws) else {}),
+                             **({"video_version": version} if version or app.meta(ws).get("video_version") else {}))
         except OSError as e:
             if e.errno in (errno.ENOSPC, errno.EDQUOT):
                 raise _full() from e

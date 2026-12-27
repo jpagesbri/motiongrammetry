@@ -947,6 +947,8 @@ def test_shared_page_modules_are_served(server):
     assert call(base + "/nope.js")[0] == 404
     with urllib.request.urlopen(base + "/vendor/three/build/three.module.js") as r:  # bundled, no CDN
         assert r.headers["Content-Type"].startswith("text/javascript") and b"REVISION" in r.read()
+    with urllib.request.urlopen(base + "/vendor/mediabunny/mediabunny.min.mjs") as r:  # a browser runs no module of another type
+        assert r.headers["Content-Type"].startswith("text/javascript")
     assert call(base + "/vendor/..%2F..%2Fserver.py")[0] == 404
     assert call(base + "/..%2Fserver.py")[0] == 404
 

@@ -31,7 +31,7 @@ Everything runs locally: your videos never leave the machine.
 | Subject masks | BiRefNet, IS-Net and U²-Net through [rembg](https://github.com/danielgatis/rembg) and ONNX Runtime |
 | Mesh processing | Open3D, trimesh, scikit-image, SciPy, NumPy |
 | Optional fast path | [VGGT](https://github.com/facebookresearch/vggt) (PyTorch; non-commercial weights) |
-| Web interface | Python's standard HTTP server, [three.js](https://threejs.org) and three-mesh-bvh |
+| Web interface | Python's standard HTTP server, [three.js](https://threejs.org), three-mesh-bvh and [Mediabunny](https://mediabunny.dev) |
 | Packaging | Docker, with CUDA builds for NVIDIA GPUs |
 
 The About page in the app lists every component with its license.

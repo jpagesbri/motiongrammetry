@@ -7,7 +7,8 @@
 // A full page to manage scans and workspaces (#24) can be linked from the foot of the list.
 // topbar.css styles it.
 
-import { uploadNewScan, uploadVideo, discardUpload, stoppedText, sameVideo, size } from '/upload.js';
+import { uploadNewScan, uploadVideo, discardUpload, stoppedText, sameVideo, following, followText, size } from '/upload.js';
+import { wayChoice, FAST_NAME } from '/prepare.js';
 
 const STAGES = ['frames', 'mask', 'sfm', 'mvs', 'vggt', 'clean', 'texture'];
 const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -142,7 +143,7 @@ function showCard(b) {  // a bigger picture and the details, beside the list
   const w = scans?.find((x) => x.name === b.dataset.name); if (!w || panel.querySelector('.sc-menu')) return;
   card.innerHTML = `${w.preview != null ? `<img src="${thumbUrl(w)}" alt="">` : ''}<b>${esc(w.name)}</b>
     <div class="muted">${esc(contents(w) || 'no results yet')}</div><div class="muted">${esc(runLine(w))}</div>
-    <div class="muted small">${esc(w.video || !w.frames ? videoLine(w) : 'no video')}${w.video_size ? ` · ${size(w.video_size)}` : ''}</div>`;
+    <div class="muted small">${esc(w.video || !w.frames ? videoLine(w) : 'no video')}${w.video_size ? ` · ${size(w.video_size)}` : ''}${w.videos?.some((v) => v.version === 'fast') ? ` · ${FAST_NAME}` : ''}</div>`;
   const r = b.getBoundingClientRect(), p = panel.getBoundingClientRect();
   card.hidden = false;
   card.style.top = Math.max(8, Math.min(r.top, innerHeight - card.offsetHeight - 8)) + 'px';
@@ -162,7 +163,7 @@ export const addLocked = (w) => (w.job === 'running' ? 'stop the run first' : w.
   : !w.stages?.sfm || w.new_video ? 'place the cameras of the first one before' : '');
 /** One video, in a line. */
 export const aVideo = (v) => [v.state === 'in' ? `${v.pictures} picture${v.pictures === 1 ? '' : 's'}` : v.state === 'apart' ? "doesn't join the others" : 'not added yet',
-  v.size ? size(v.size) : v.gone ? 'removed, its pictures stay' : ''].filter(Boolean).join(' · ');
+  v.version === 'fast' ? FAST_NAME : '', v.size ? size(v.size) : v.gone ? 'removed, its pictures stay' : ''].filter(Boolean).join(' · ');
 /** What taking an added video out does. HTML. */
 export const takeOutText = (v) => (v.state === 'in' ? `<b>${esc(v.name)}</b> and its ${v.pictures} pictures leave the scan. The cameras then have to be placed again without them, and the model made again.`
   : `<b>${esc(v.name)}</b> is deleted from the computer. It never became part of the scan, which stays as it is.`);
@@ -277,12 +278,17 @@ export function openNew() {
   const $ = openModal('New scan', '', `
     <label class="sc-field">Name <input type="text" id="scNewName" placeholder="mouse-01" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     <label class="sc-field">Video on this computer <input type="text" id="scNewPath" placeholder="local video path (optional)" spellcheck="false"></label>
+    <div id="scWay"></div>
     <div class="sc-btns"><button class="sc-btn primary" id="scCreate">Create</button>
       <label class="sc-btn" title="upload a video file into the new scan: named as typed, or after the file">Upload video…<input type="file" id="scUpload" accept="video/*" hidden></label>
       <button class="sc-btn" data-cancel>Cancel</button></div>
     <progress id="scProg" value="0" max="1" hidden></progress><p class="muted" id="scSays" hidden></p>
+    <div class="sc-btns" id="scStopRow" hidden><button class="sc-btn" id="scStop">Cancel the upload</button></div>
     <div class="sc-help">Create with a path uses that video where it is; Upload video… copies a file into the scan. Without a name, an upload names the scan after its file.</div>
     <div class="sc-err" id="scErr"></div><div class="sc-btns" id="scAgain" hidden><button class="sc-btn primary">Try again</button></div>`);
+  const way = wayChoice($('#scWay'));
+  let stop = null, note = null;  // note: why the original went, though Fast was chosen
+  $('#scStop').addEventListener('click', () => stop?.abort());
   const err = (e) => { $('#scErr').textContent = e.message; busy(false); };
   $('#scNewName').focus();
   $('#scNewName').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#scCreate').click(); });
@@ -306,30 +312,34 @@ export function openNew() {
         for (let i = 2; taken.has(name); i++) name = `${base}-${i}`;
       }
       let made = false;
-      await sent((say) => uploadNewScan(name, file, { ...say, created: () => { made = true; refresh(); } })).catch((e) => {
-        if (made) return stopped(name, file, e);
+      await sent(file, way.fast(), (say) => uploadNewScan(name, file, { ...say, created: () => { made = true; refresh(); } })).catch((e) => {
+        if (e.cancelled) refresh();
+        if (made && (!e.cancelled || e.left)) return stopped(name, file, e);
         throw typed && /already exists/.test(e.message)
           ? new Error(`a scan named "${typed}" already exists: choose another name, or use "Replace the video…" in that scan's ⋯ menu on the Scan page`) : e;
       });
       if (!$('#scAgain') || $('#scAgain').hidden) done(name);
     } catch (e) { err(e); $('#scUpload').value = ''; }  // done: the window is gone
   });
-  async function sent(send) {  // with its progress in the window
-    const prog = $('#scProg'), says = $('#scSays'), go = (on) => { prog.hidden = says.hidden = !on; $('#scCreate').disabled = $('#scUpload').disabled = on; };
-    const say = (on) => { says.textContent = on ? 'Waiting for the connection: it goes on by itself. Keep this page open.' : 'Keep this page open until the upload ends.'; };
-    say(false); $('#scAgain').hidden = true;
-    try { await send({ progress: (f) => { if (prog.hidden) go(true); prog.value = f; }, waiting: say }); } finally { go(false); }
+  async function sent(file, fast, send) {  // with its progress in the window
+    const prog = $('#scProg'), says = $('#scSays'), go = (on) => { prog.hidden = says.hidden = $('#scStopRow').hidden = !on; $('#scWay').hidden = $('#scCreate').parentElement.hidden = on; };
+    const up = following((s) => { if (prog.hidden) go(true); prog.value = s.f; const text = followText(s, file); if (says.textContent !== text) says.textContent = text; });
+    stop = new AbortController(); $('#scAgain').hidden = true;
+    try { await send({ ...up, fast, signal: stop.signal }); } finally { go(false); note = up.s.info?.note; }
   }
   function stopped(name, file, e) {  // the scan is there, with what arrived
     err(new Error(`${e.message} What has arrived is kept in the scan "${name}".`));
-    if (e.unreadable || ['taken', 'gone'].includes(e.code)) return;
+    if (e.unreadable || e.cancelled || ['taken', 'gone'].includes(e.code)) return;
     $('#scAgain').hidden = false;
     $('#scAgain').firstElementChild.onclick = async () => {
       $('#scErr').textContent = ''; busy(true);
-      try { await sent((say) => uploadVideo(name, file, say)); done(name); } catch (x) { stopped(name, file, x); }
+      try { await sent(file, way.fast(), (say) => uploadVideo(name, file, say)); done(name); } catch (x) { stopped(name, file, x); }
     };
   }
-  function done(name) { busy(false); closeModal(); refresh(); hooks.created(name); }
+  function done(name) {
+    busy(false); closeModal(); refresh(); hooks.created(name);
+    if (note) openModal('The original was sent', name, `<p>${esc(note)}</p><div class="sc-btns"><button class="sc-btn primary" data-cancel>OK</button></div>`)('[data-cancel]').focus();
+  }
 }
 
 function openDuplicate(w) {

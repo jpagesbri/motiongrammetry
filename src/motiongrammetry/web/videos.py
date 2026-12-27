@@ -1,7 +1,8 @@
 """The further videos of a scan: each fills a side that the others miss (#74).
 
 The first video is the scan's ``video``, as always. The others are the entries of ``added`` in its meta.json:
-``{"number": 2, "name", "file": its path in the scan or None once removed, "state"}``. A scan with one video has no
+``{"number": 2, "name", "file": its path in the scan or None once removed, "state"}``, and "version" if it was sent as another
+than the original (uploads.py; the first video's is ``video_version``). A scan with one video has no
 such entry, and nothing here changes anything for it. The state is
 
   new     it is on the computer, and was not tried yet (or the run that tried it was stopped)
@@ -64,11 +65,11 @@ class Videos:
         meta, made = self.app.meta(ws), {p["number"]: p.get("keyframes") or 0 for p in per_video(ws.load_manifest().get("frames"))}
         name, own = meta.get("video") or meta.get("video_removed"), self.app.own_video(ws)
         out = [{"number": 1, "name": Path(name).name, "size": own.stat().st_size if own else None, "gone": not meta.get("video"),
-                "pictures": made.get(1, 0), "state": "in"}] if name else []
+                "pictures": made.get(1, 0), "state": "in", "version": meta.get("video_version")}] if name else []
         for e in self.added(ws):
             p = self.file(ws, e)
             out.append({"number": e["number"], "name": e["name"], "size": p.stat().st_size if p else None, "gone": p is None,
-                        "pictures": made.get(e["number"], 0) if e["state"] == "in" else 0, "state": e["state"]})
+                        "pictures": made.get(e["number"], 0) if e["state"] == "in" else 0, "state": e["state"], "version": e.get("version")})
         return out
 
     def to_read(self, ws: Workspace, video: str | None) -> str | dict | None:
@@ -85,11 +86,12 @@ class Videos:
         if len(self.joined(ws)) + 2 > MOST_VIDEOS:
             raise RuntimeError(f"a scan can have up to {MOST_VIDEOS} videos")
 
-    def take(self, ws: Workspace, path: Path, **meta) -> None:
+    def take(self, ws: Workspace, path: Path, version: str | None = None, **meta) -> None:
         """An upload ended: ``path`` is there to be added, instead of one that waited."""
         old, more = self.waiting(ws), self.joined(ws)
         number = next(n for n in range(2, MOST_VIDEOS + 2) if n not in {e["number"] for e in more})
-        entry = {"number": number, "name": path.name, "file": str(path.relative_to(ws.root)), "state": "new"}
+        entry = {"number": number, "name": path.name, "file": str(path.relative_to(ws.root)), "state": "new",
+                 **({"version": version} if version else {})}
         self.app.set_meta(ws, added=sorted([*more, entry], key=lambda e: e["number"]), **meta)
         if old and (p := self.file(ws, old)):
             p.unlink(missing_ok=True)

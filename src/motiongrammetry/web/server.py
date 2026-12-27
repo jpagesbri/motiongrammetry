@@ -83,10 +83,10 @@ Preview data is served in the raw SfM frame together with one 4x4 "scene" transf
                                             warnings its runs pause on
   GET  /<name>.js, /<name>.css             shared page modules and styles (static/viewcube.js, topbar.js, scanchooser.js,
                                             scrollbar.js, modes.js, export.js, projection.js, navigation.js, pagehelp.js,
-                                            icons.js, upload.js, topbar.css, scrollbar.css, modes.css, export.css, pagehelp.css,
+                                            icons.js, upload.js, prepare.js, smaller.js, soundless.js, topbar.css, scrollbar.css, modes.css, export.css, pagehelp.css,
                                             notes.js, notes.css, shapes.js, shapedetail.js, shapes.css, camerapath.js, viewsettings.js, viewsettings.css)
   GET  /app.webmanifest, /app-*.png         the app's name, colours and icons, for a phone's home screen and the browser's tab
-  GET  /vendor/<path>                       bundled three.js and three-mesh-bvh (static/vendor)
+  GET  /vendor/<path>                       bundled three.js, three-mesh-bvh and Mediabunny (static/vendor)
   GET  /about                               third-party software and licenses (credits.py)
   GET  /api/about[/license?kind=&id=|/notices.txt]   their list, one license text, all notices
   GET  /help                                the how-to page (static/help.html, images in static/help/)
@@ -900,7 +900,7 @@ class App:
                 inside = next((p for s in [ws, *self._scans()] if (p := self._video_in(video, s)) and p.is_file()), None)
                 added = [{**e, "file": self._give_video(dst, p) if (p := self.videos.file(ws, e)) else None} for e in self.videos.joined(ws)]
                 self.set_meta(dst, video=self._give_video(dst, inside) if inside else video, duplicated_from=ws.root.name,
-                              **({"added": added} if added else {}))
+                              **({"added": added} if added else {}), **({"video_version": v} if (v := self.meta(ws).get("video_version")) else {}))
         except BaseException:
             shutil.rmtree(dst.root, ignore_errors=True)  # no half-copied workspace in the list
             raise
@@ -1883,11 +1883,11 @@ def make_handler(app: App, allow_hosts=()):
                 return self._file(STATIC / "index.html", "text/html; charset=utf-8")
             if parts in (["edit"], ["edit.html"]):
                 return self._file(STATIC / "edit.html", "text/html; charset=utf-8")
-            if parts and parts[0] == "vendor":  # three.js and three-mesh-bvh, bundled (no CDN at run time)
+            if parts and parts[0] == "vendor":  # three.js, three-mesh-bvh and Mediabunny, bundled (no CDN at run time)
                 p = (STATIC / Path(*parts)).resolve()
                 if not p.is_relative_to((STATIC / "vendor").resolve()) or not p.is_file():
                     raise FileNotFoundError("/".join(parts))
-                return self._file(p, "text/javascript; charset=utf-8" if p.suffix == ".js" else "text/plain; charset=utf-8", cache=True)
+                return self._file(p, "text/javascript; charset=utf-8" if p.suffix in (".js", ".mjs") else "text/plain; charset=utf-8", cache=True)
             if len(parts) == 1 and re.fullmatch(r"[\w-]+\.(js|css|webmanifest|png)", parts[0]) and (STATIC / parts[0]).is_file():
                 p = STATIC / parts[0]  # shared page modules and styles, and what installs the app on a phone
                 return self._file(p, {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",

@@ -131,7 +131,8 @@ other options without starting over. A stage whose input changed after it ran is
 <p>On a phone the same pages have a layout of their own. The computer does the work: the phone films, sends the video and
 shows the result. (To open the app from your phone, see <i>Use it from your phone</i> in the project's install guide.)</p>
 <ol>
-  <li><b>New scan</b>: read the three tips, give it a name, then <b>Film it now</b> or <b>Choose a video</b>.</li>
+  <li><b>New scan</b>: read the three tips, give it a name, then <b>Film it now</b> or <b>Choose a video</b>.
+  For a quicker result with less detail, choose <b>Fast</b> first (<a href="#fast">what it costs</a>).</li>
   <li><b>Keep the page open until the upload ends.</b> Meanwhile say what you filmed and how: the check below uses it. If the connection
   drops, the network changes or the phone locks, it waits and goes on by itself from where it stopped. If the page was
   closed or reloaded, open the scan and <b>choose the same video again</b>: it goes on from there too
@@ -231,7 +232,7 @@ links lead to it. The keyboard works too: arrows to move, <kbd>Enter</kbd> to op
   <b>Create</b>. Uploading with no name names the scan after the file. The upload is stored in the scan's folder on the
   computer running the app; if its disk has no room for the video and about 1 GB to process it, it says so before
   anything is sent.</li>
-  <li>Each scan's <b>⋯</b> menu: <b>Upload a video…</b> (or <b>Replace the video…</b>, which asks first and shows both, or
+  <li>Each scan's <b>⋯</b> menu: <b>Upload a video…</b>, or <b>Upload a Fast version…</b> (<a href="#fast">the difference</a>), while it has none (or <b>Replace the video…</b>, which asks first and shows both, or
   <b>Continue the upload…</b> for one that stopped) and <b>Add a video…</b> (<a href="#more-videos">more</a>) on the Scan page; <b>Export…</b> (see <a href="#outputs">Export</a>); <b>Duplicate…</b>, which copies the keyframes and masks (optionally the cameras and mesh) so you can try
   other settings without touching the original, with the uploaded video as its own (it takes no extra space);
   <b>Discard the upload…</b>, for one that stopped; <b>Remove the video…</b> (<a href="#uploads">see below</a>); and
@@ -251,6 +252,19 @@ links lead to it. The keyboard works too: arrows to move, <kbd>Enter</kbd> to op
   <li><b>Remove the video…</b>, once the keyframes are made, frees its space and keeps every result. It shows first how
   much that is: nothing, while a duplicate has the same video. You lose making the keyframes again with other options, or
   adding more from that video; for that, upload it again. A video chosen by its path is a file of yours: it is never removed.</li>
+</ul>
+<h3 id="fast">Original or Fast</h3>
+<p>Wherever you upload a video you can choose how it is sent. <b>Original</b> is selected each time.</p>
+<ul>
+  <li><b>Original</b>: every picture as it was filmed, for the best model.</li>
+  <li><b>Fast</b>: your device first makes a smaller version (at most 1280 pixels on the long side and 30 pictures a second), and sends
+  that. It is quicker to send and to build, and the model has less detail. On a fast connection, making it can take longer than
+  sending the original, but the build is still quicker. Keep the page open and the screen on meanwhile.</li>
+  <li><b>What Fast leaves out can't be brought back</b> on the computer. For the full detail, replace the video with the
+  original: every step then runs again. The scan shows <b>Fast version</b> by the video's name.</li>
+  <li>The sound is never used. Fast has none, and Original is sent without it where the file allows it: the page says so.</li>
+  <li>If your device can't make the smaller version, or the video is HDR, the original is sent and the page tells you. If
+  <b>Fast</b> can't be chosen, the reason is under it.</li>
 </ul>
 <h3 id="more-videos">More than one video</h3>
 <p>If a side is missing, film just that side and add it: on the phone <b>Film just this side</b>, or <b>⋮ → Add a video</b>; on the
