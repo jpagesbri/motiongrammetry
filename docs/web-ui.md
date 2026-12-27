@@ -242,6 +242,10 @@ mg ui --allow-host my-pc.example.ts.net   # also opened as that name (repeatable
 - **Scans** (a scan is one video and everything made from it; on disk a folder under
   `workspaces/`): listed in the scan chooser with a thumbnail (a snapshot of the 3D view taken when
   a run produces a mesh, a keyframe until then), keyframes, faces and last activity.
+  - **Your own thumbnail:** **Choose the thumbnail…** in a scan's ⋯ menu puts a 4:3 frame over the live 3D view
+    (`thumbOpen` in `index.html`); what is inside it is drawn again at a fixed size, without cameras or grid, and
+    saved as `.ui/thumbnail.jpg` (`POST …/preview?own=1`). It is shown instead of the automatic `.ui/preview.jpg`,
+    which goes on following the results, until **Automatic** removes it (`POST …/preview/automatic`).
 - **Uploads** (`static/upload.js`, `web/uploads.py`): every place that takes a video sends it in pieces, and goes
   on from the last byte the computer has. The requests follow the ideas of the IETF's draft for resumable uploads
   (offsets, 409 with the right one, the newest request wins) in plain JSON and `PUT`; `uploads.py` lists them.

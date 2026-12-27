@@ -614,6 +614,40 @@ def test_scan_previews(server):
     assert item["preview"] and "frames" in item and "last_run" in item
 
 
+def test_a_thumbnail_framed_by_hand_stays_until_it_is_given_up(server):
+    from PIL import Image
+
+    base, app = server
+    call(base + "/api/workspaces", "POST", {"name": "p"})
+    ws, url = Workspace(app.root / "p"), base + "/api/workspaces/p/preview"
+
+    def jpeg(colour):
+        buf = io.BytesIO()
+        Image.new("RGB", (32, 24), colour).save(buf, "JPEG")
+        return buf.getvalue()
+
+    def shown():
+        with urllib.request.urlopen(url + ".jpg") as r:
+            return r.read()
+
+    def listed():
+        return next(w for w in call(base + "/api/workspaces")[1] if w["name"] == "p")
+
+    automatic, own, newer = jpeg((0, 200, 0)), jpeg((200, 0, 0)), jpeg((0, 0, 200))
+    ws.mesh.mkdir()
+    (ws.mesh / "mesh_clean.ply").write_text("ply")
+    assert _post_bytes(url, automatic)[0] == 200 and not listed()["preview_own"]
+    assert _post_bytes(url + "?own=1", b"not a jpeg")[0] == 400 and shown() == automatic
+    assert _post_bytes(url + "?own=1", own)[0] == 200
+    assert shown() == own and listed()["preview_own"]
+    os.utime(ws.mesh / "mesh_clean.ply", (time.time() + 5,) * 2)  # a new result: the app still takes its own picture
+    assert call(base + "/api/workspaces/p/state")[1]["preview_stale"]
+    assert _post_bytes(url, newer)[0] == 200 and shown() == own
+    for _ in range(2):  # the second time there is nothing to give up
+        assert call(url + "/automatic", "POST", {})[0] == 200
+        assert shown() == newer and not listed()["preview_own"]
+
+
 def test_editor_refuses_to_save_during_a_run(server):
     base, app = server
     call(base + "/api/workspaces", "POST", {"name": "busy"})

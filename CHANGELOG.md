@@ -10,6 +10,8 @@ the image with that version, and the About page and `mg --version` show it.
 
 ## Unreleased
 
+- **Choose a scan's thumbnail.** In a scan's ⋯ menu, **Choose the thumbnail…** puts a frame over the 3D view: turn, pan and zoom the model until it looks right, then **Use as thumbnail**. Later runs don't
+  replace it, and **Automatic** goes back to the picture the app takes by itself. On a phone it is in the scan's menu.
 - **Send a smaller video for a quicker result** (#96). Wherever you upload a video there are two choices: **Original**, always selected at first, and **Fast**, which your phone or computer makes smaller before sending it
   (1280 pixels, 30 pictures a second): quicker to send and to build, less detail. The scan shows **Fast version** by the video's name. If the device can't make it, the original is sent and the page says so.
 - **The sound of a video stays on your device**: it is never used, so Original is now sent without it (MP4 and MOV files). The pictures are exactly the same.

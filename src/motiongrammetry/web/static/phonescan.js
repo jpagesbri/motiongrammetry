@@ -326,6 +326,7 @@ export function phoneScan(P) {
     const locked = w.job === 'running' || P.job?.status === 'running' ? 'Stop the run first' : busy ? 'After the upload' : '';
     return [
       { label: 'Export', icon: 'download', run: () => openExport(w.name) },
+      { label: 'Choose the thumbnail', icon: 'photo', disabled: own.thumbnail.disabled || busy, note: own.thumbnail.disabled ? 'After the cameras are placed' : busy ? 'After the upload' : '', run: own.thumbnail.run },
       { label: 'Edit the model', icon: 'pencil', run: () => sheet({ title: 'Edit on your computer', close: 'OK',
         text: 'Sculpting and painting need a bigger screen. Open this scan on your computer to edit it.' }) },
       { label: w.video ? 'Film again' : 'Film it', icon: 'video', disabled: !!locked, note: locked, run: () => filmAgain(w) },
