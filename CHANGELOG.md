@@ -10,6 +10,7 @@ the image with that version, and the About page and `mg --version` show it.
 
 ## Unreleased
 
+- **Free the disk space of earlier versions:** `./install.sh cleanup` removes the versions of the app that updates replaced, up to about 11 GB each, after asking. `./install.sh update` now says when there are any.
 - **Choose a scan's thumbnail.** In a scan's ⋯ menu, **Choose the thumbnail…** puts a frame over the 3D view: turn, pan and zoom the model until it looks right, then **Use as thumbnail**. Later runs don't
   replace it, and **Automatic** goes back to the picture the app takes by itself. On a phone it is in the scan's menu.
 - **Send a smaller video for a quicker result** (#96). Wherever you upload a video there are two choices: **Original**, always selected at first, and **Fast**, which your phone or computer makes smaller before sending it

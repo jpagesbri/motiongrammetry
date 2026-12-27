@@ -158,6 +158,7 @@ downloaded AI models go to `~/motiongrammetry`. The settings are remembered, so 
 
 ```bash
 ./install.sh update                   # after `git pull`: rebuild and restart, same settings
+./install.sh cleanup                  # free the disk space of the versions that updates replaced
 ./install.sh stop | logs | status
 ./install.sh --port 9000              # another port (remembered, like every option)
 ```

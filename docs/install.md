@@ -10,6 +10,7 @@ install and the direct install for development.
 docker/install.sh --workspaces ~/scans   # use an existing scans folder (remembered from then on)
 docker/install.sh --with-vggt     # add the optional VGGT step (shows its licenses, asks you to accept)
 docker/install.sh stop | logs | status | update
+docker/install.sh cleanup         # remove the versions of the app that updates replaced (asks first)
 ```
 
 One image (`docker/Dockerfile`) holds the app, COLMAP (pycolmap) and OpenMVS, plus the mask models'
@@ -25,6 +26,10 @@ Python packages are locked in `docker/requirements-nvidia.txt` (from `requiremen
   COLMAP and the masks choose the GPU only when one is really there. AMD GPUs run on the CPU for now.
 - **Size**: the image is about 9 GB (most of it NVIDIA's CUDA and cuDNN); the first build takes
   30-60 minutes, later ones only rebuild the app layer.
+- **Disk space after updates**: an update leaves the version it replaced on the disk, up to about 11 GB with
+  VGGT, and says so at its end. `./install.sh cleanup` removes those versions when you want (with `--yes`,
+  without asking). It keeps the version in use, images you gave a name, those a container uses, and the
+  cached builds of OpenMVS and PyTorch, so the next update stays quick. `docker image prune` would remove that cache too.
 - **Data**: `~/motiongrammetry` (or `--data DIR`) holds the scans (`workspaces/`, or `--workspaces DIR`
   for an existing folder), the downloaded AI models and `.env` with these settings. Files are written
   as your user. Videos in `videos/` (or `--videos DIR`) can be opened by path as `/videos/...`.
