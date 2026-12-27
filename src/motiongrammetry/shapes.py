@@ -315,14 +315,14 @@ def real_size(ws: Workspace) -> float | None:
 
 def state(ws: Workspace) -> dict:
     """For the page: the shapes last found, whether they still apply, the real size as it is now, and the model built from them."""
-    from . import shapemarks, shapemodel
+    from . import shapeedit, shapemarks, shapemodel
 
     d, src = load(ws), source(ws)
     if d and d.get("cameras") != _cameras(ws):  # the photos' cameras are not the ones they were looked up with
         d["leftovers"] = [{**x, "photos": []} for x in d["leftovers"]]
     behind = bool(src and made_before_cameras(ws, src[0]))
     return {"available": src is not None, "source": src[1] if src else None, "result": d,
-            "outdated": outdated(ws, d) if d else None, "mm_per_unit": real_size(ws), "behind": behind, "details": shapemarks.brief(ws),
+            "outdated": outdated(ws, d) if d else None, "mm_per_unit": real_size(ws), "behind": behind, "details": shapemarks.brief(ws), "edits": shapeedit.brief(ws),
             "default_tolerance": DEFAULT_TOLERANCE, **shapemodel.state(ws, d)}
 
 

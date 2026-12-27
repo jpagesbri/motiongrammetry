@@ -10,11 +10,17 @@ The user marks an area and may choose what it is (``KINDS``); everything else is
   hole opens outwards and is as deep as the scan shows.
 
 ``KINDS`` are tried and the one that explains the area best is suggested. One that does not explain it gives no part, with the reason: none is
-made up. The result is a part like those of a search (shapesolid.py), with ``origin`` "user", so all that is done with the model includes it.
+made up. Where the scan is too weak for that, the user can say what is there and type all of its sizes (``by_hand``): only its place, its direction and,
+when the scan shows it at all, whether it adds or cuts are then read from the scan.
+
+The measuring is always against the model as measured. When sizes of its parts were typed (shapeedit.py), the detail is put on that other model
+(``onto``), moved as far as the surface it is on. The result is a part like those of a search (shapesolid.py), with ``origin`` "user", so all that is done with the model includes it.
 Lengths in here are in units of the object's size, as in shapefit; there is no chance in any of it.
 """
 
 from __future__ import annotations
+
+import functools
 
 import numpy as np
 
@@ -24,13 +30,15 @@ from .shapefit import ABSORB, ANGLE, LOOSE, Shape, Surface, _unit
 from .shapesolid import BEYOND, NEAR, OVERLAP, ROOM, _angle, _frame, _rms
 
 KINDS = ("rectangle", "circle", "cylinder", "sphere")
-SIZES = {"rectangle": ("length", "width", "height"), "circle": ("diameter", "height"), "cylinder": ("diameter", "length"), "sphere": ("diameter",)}
+BY_HAND = ("circle", "rectangle", "slot")
+SIZES = {"slot": ("length", "width", "height"), "rectangle": ("length", "width", "height"), "circle": ("diameter", "height"), "cylinder": ("diameter", "length"), "sphere": ("diameter",)}
 EXPLAINS = 0.5    # of how far the area is from the model, a shape has to take away at least this much
 WELL = 0.7        # and under this it is said to be a rough match
 CLEAR = 4.0       # x the scan's roughness: a detail lower or narrower (x 3) than that is hardly told from it
 WORTH = {"rectangle": 1.0, "circle": 1.0, "cylinder": 0.98, "sphere": 0.95}  # as shapefit.WORTH: curved ones match more by chance
 SHARED = 0.65     # what a flat face's outline and the clean one share, of all they cover
 MIN_FACES = 12
+SHOWN = 3.0       # x what the scan does at other places around it: then a marked area goes in or out, however little
 SPLIT = np.array([[i + 1 / 3, j + 1 / 3, 10 / 3 - i - j] for i in range(4) for j in range(4 - i)]
                  + [[i + 2 / 3, j + 2 / 3, 8 / 3 - i - j] for i in range(3) for j in range(3 - i)]) / 4  # the middles of the 16 parts of a face
 
@@ -49,13 +57,12 @@ class Base:
     def __init__(self, s: Surface, chosen: list[dict], surfaces: list[dict], tol: float):
         import open3d as o3d
 
-        self.s, self.tol = s, tol
+        self.s, self.tol, self.chosen = s, tol, chosen
         self.body, _ = sl.assemble(chosen, s.size, s.centre)
         mesh = self.body.to_mesh64()
         self.scene = o3d.t.geometry.RaycastingScene()
         self.scene.add_triangles(o3d.core.Tensor(np.asarray(mesh.vert_properties)[:, :3].astype(np.float32)), o3d.core.Tensor(np.asarray(mesh.tri_verts).astype(np.uint32)))
         self.T = lambda x: o3d.core.Tensor(np.asarray(x, np.float32))
-        self.d = self.off(s.FX)
         used = {k for p in chosen for k in [*p["on"], *(f["by"] for f in p.get("ends", p.get("faces", [])))]}
         self.dirs: list[tuple[np.ndarray, str | None]] = []  # the directions of what it is made of, the largest first
         self.round: list[tuple[np.ndarray, np.ndarray, str]] = []
@@ -75,6 +82,10 @@ class Base:
                 if abs(a @ b) < 1e-6 and all(_angle(c, e) > 0.01 for e, _ in self.dirs):
                     self.dirs.append((_unit(c), None))
 
+    @functools.cached_property
+    def d(self) -> np.ndarray:
+        return self.off(self.s.FX)
+
     def off(self, P) -> np.ndarray:
         """Signed distance from the model, positive outside it."""
         return self.scene.compute_signed_distance(self.T(P), nsamples=3).numpy().astype(float)
@@ -83,11 +94,36 @@ class Base:
         """The model's own direction outwards at the places nearest to these."""
         return self.scene.compute_closest_points(self.T(P))["primitive_normals"].numpy().astype(float)
 
+    def foot(self, p) -> tuple[np.ndarray, np.ndarray, int]:
+        """The place on the model nearest to this one, the way its surface faces there, and which of its parts that is (its place in ``chosen``)."""
+        got = self.scene.compute_closest_points(self.T(p[None]))
+        at, facet = got["points"].numpy()[0].astype(float), got["primitive_normals"].numpy()[0].astype(float)
+        best = None
+        for j, x in enumerate(self.chosen):
+            c = (np.array(x.get("centre", self.s.centre)) - self.s.centre) / self.s.size
+            ends = [(abs((f["offset"] - f["beyond"] - np.dot(f["normal"], self.s.centre)) / self.s.size - np.dot(f["normal"], at)), np.array(f["normal"])) for f in x.get("ends", x.get("faces", []))]
+            if "radius" in x and x["type"] != "slot":
+                d = at - c
+                d = d if x["type"] == "sphere" else d - (d @ np.array(x["axis"])) * np.array(x["axis"])
+                r = float(np.linalg.norm(d))
+                ends.append((abs(r - x["radius"] / self.s.size), d / max(r, 1e-12)))
+            for off, n in ends:
+                n = n if x["op"] == "add" else -n
+                if n @ facet > 0.99 and (best is None or off < best[0] - 1e-6):
+                    best = (off, n, j)
+        return (at, best[1], best[2]) if best and best[0] < 1e-3 else (at, facet, -1)
+
     def through(self, P, way, enter: bool) -> np.ndarray:
         """How far from each place along ``way`` until it is inside the model (``enter``) or out of it again; inf: never, 0: it is already."""
         P = np.asarray(P, float)
         t = self.scene.cast_rays(self.T(np.c_[P, np.broadcast_to(way, P.shape)]))["t_hit"].numpy().astype(float)
         return np.where((self.off(P) < 0) == enter, 0.0, t)
+
+
+def _reach(base: Base, p, n, sign: int) -> float:
+    """How high a place is over the model's surface along ``n`` (sign 1), or how deep in it (-1); below 0: it is past it. inf: there is none."""
+    t = base.through(p[None], -n, True)[0] if sign > 0 else base.through(p[None], n, False)[0]
+    return float(t) if t > 0 else -float(base.through(p[None], n, False)[0] if sign > 0 else base.through(p[None], -n, True)[0])
 
 
 class Area:
@@ -283,7 +319,10 @@ def _outline(a: Area, q, kind: str, line, notes: list) -> dict:
 def _grid(o: dict, kind: str) -> np.ndarray:
     """Places over the outline, its middle first and its corners among them."""
     k = np.linspace(-1, 1, 9) * 0.999
-    if kind == "circle":
+    if kind == "slot":
+        th, r = np.arange(24) * np.pi / 12, o["half"][1] / o["half"][0]
+        P = np.concatenate([[[0, 0]], np.c_[k, 0 * k], *[np.c_[np.cos(th) * r + np.sign(np.cos(th)) * (1 - r), np.sin(th)] * m for m in (0.5, 0.999)]])
+    elif kind == "circle":
         th = np.arange(24) * np.pi / 12
         P = np.concatenate([[[0, 0]], *[np.c_[np.cos(th), np.sin(th)] * r for r in (0.25, 0.5, 0.75, 0.999)]])
     else:
@@ -296,7 +335,26 @@ def _size(key: str, measured: float, pm: float, typed: dict) -> dict:
     return {"key": key, "value": float(typed.get(key, measured)), "measured": float(measured), "pm": float(pm), "typed": key in typed}
 
 
-def _flat_part(a: Area, kind: str, typed: dict, line) -> dict:
+def _placed(onto: Base, sign: int, P, n, top: float) -> list[dict]:
+    """The two ends of a flat detail whose face is at ``top`` along ``n``: ``P`` are places over its outline, on that face."""
+    if sign > 0:  # down until all of it is inside, but never out of the other side
+        t = onto.through(P, -n, True)
+        hits = np.isfinite(t) & (t < 1)
+        if not hits.any():
+            raise NoFit("nojoin")
+        far = t[hits] + onto.through(P[hits] - (t[hits, None] + 1e-4) * n, -n, False)
+        end = top - max(t[hits].min() + OVERLAP, min(t[hits].max() + OVERLAP, (far - OVERLAP).min()))
+        ends = [(n, top, 0.0, "scan"), (-n, -end, OVERLAP, "inside")]
+    else:
+        t = onto.through(P, n, False)
+        hits = np.isfinite(t)
+        if not hits.any():
+            raise NoFit("nojoin")
+        ends = [(-n, -top, 0.0, "scan"), (n, top + t[hits].max() + BEYOND, BEYOND, "open")]
+    return [{"normal": m.tolist(), "offset": float(f), "how": how, "by": None, "beyond": b} for m, f, b, how in ends]
+
+
+def _flat_part(a: Area, kind: str, typed: dict, line, onto: Base | None = None, shift=0.0) -> dict:
     base, tol = a.base, a.base.tol
     q, on, flat = _plane(a)
     q, notes = _lined(a, q, on, line)
@@ -321,22 +379,24 @@ def _flat_part(a: Area, kind: str, typed: dict, line) -> dict:
     if tall < 0.25 * a.rough:
         raise NoFit("flush")
     height = _size("height", tall, np.hypot(a.rough, _rms(a.X[on] @ n - q[3], a.w[on])), typed)
-    move = (height["value"] - tall) * a.sign * n
-    top = q[3] + move @ n
     if o["fit"] < SHARED:
         raise NoFit("outline", value=o["fit"])
-    if a.sign > 0:  # down until all of it is inside, but never out of the other side
-        P = P + move
-        t = base.through(P, -n, True)
-        hits = np.isfinite(t) & (t < 1)
-        far = t[hits] + base.through(P[hits] - (t[hits, None] + 1e-4) * n, -n, False)
-        end = top - max(t[hits].min() + OVERLAP, min(t[hits].max() + OVERLAP, (far - OVERLAP).min()))
-        ends = [(n, top, 0.0, "scan"), (-n, -end, OVERLAP, "inside")]
-    else:
-        ends = [(-n, -top, 0.0, "scan"), (n, q[3] + t[hits].max() + BEYOND, BEYOND, "open")]  # from where the scan is: one typed deeper can be out of the other side
+    if onto:  # on the model with its typed sizes: as far from its surface, wherever that is now
+        P, o["at"] = P + shift, o["at"] + shift
+        tall = _reach(onto, P[hits[0] if a.sign > 0 else 0], n, a.sign)
+        if not np.isfinite(tall):
+            raise NoFit("nojoin")
+        q = np.r_[n, q[3] + n @ (np.zeros(3) + shift)]
+    move = (height["value"] - tall) * a.sign * n
+    top = q[3] + move @ n
+    if a.sign > 0:
+        ends = _placed(onto or base, 1, P + move, n, top)
+    else:  # it opens from where the scan is: one typed deeper can be out of the other side
+        down = 0.0 if tall > 0 else tall - 1e-4
+        ends = _placed(onto or base, -1, P + down * n, n, q[3] + down)
+        ends[0]["offset"] = float(-top)
     at = o["at"] + move
     part = {"op": "add" if a.sign > 0 else "subtract", "sizes": [*sizes[: 2 if kind == "rectangle" else 1], height], "notes": notes, "flat": flat}
-    ends = [{"normal": m.tolist(), "offset": float(f), "how": how, "by": None, "beyond": b} for m, f, b, how in ends]
     if kind == "circle":
         return {**part, "type": "cylinder", "centre": at.tolist(), "axis": n.tolist(), "radius": o["half"][0], "ends": ends}
     for e, h in ((o["u"], o["half"][0]), (o["v"], o["half"][1])):
@@ -400,7 +460,7 @@ def _measured(a: Area, kind: str, q, side: int, on) -> dict:
     return {"diameter": 2 * q[-1], "pm": max(a.rough, pm / s.size if pm else 0.0) if pm is not None else q[-1]}
 
 
-def _cylinder_part(a: Area, typed: dict, line) -> dict:
+def _cylinder_part(a: Area, typed: dict, line, onto: Base | None = None, shift=0.0) -> dict:
     base, s, tol = a.base, a.base.s, a.base.tol
     q, side, on = _curved(a, "cylinder")
     X, w, notes = a.X[on], a.w[on], []
@@ -442,18 +502,25 @@ def _cylinder_part(a: Area, typed: dict, line) -> dict:
             z = float(sf._quantiles((a.X[j] - c) @ o, a.w[j], (0.5,))[0])
             if z > 0:
                 lo, hi = (-z, hi) if k == 0 else (lo, z)
-    ends = []  # [where along the axis, its hidden rest, how, where its size is measured to]
-    for t, o in ((-lo, -n), (hi, n)):
-        P = disc + t * o
-        if side > 0:  # against the model: on into it
-            go = base.through(P, o, True)
-            joined = np.isfinite(go).mean() > 0.8 and go[np.isfinite(go)].max() < max(r, 4 * tol) and (go > 0).any() or (go == 0).all()
-            ends.append([t + go[np.isfinite(go)].max() + OVERLAP, OVERLAP, "inside", t + go[0] if np.isfinite(go[0]) else t] if joined else [t, 0.0, "scan", t])
-        else:  # does it come out of the model there?
-            go = base.through(P, o, False)
-            opens = go[0] < max(r, 4 * tol)
-            ends.append([t + go.max() + BEYOND, BEYOND, "open", t + go[0]] if opens else [t, 0.0, "scan", t])
+
+    def reaching(base, disc):
+        ends = []  # [where along the axis, its hidden rest, how, where its size is measured to]
+        for t, o in ((-lo, -n), (hi, n)):
+            P = disc + t * o
+            if side > 0:  # against the model: on into it
+                go = base.through(P, o, True)
+                joined = np.isfinite(go).mean() > 0.8 and go[np.isfinite(go)].max() < max(r, 4 * tol) and (go > 0).any() or (go == 0).all()
+                ends.append([t + go[np.isfinite(go)].max() + OVERLAP, OVERLAP, "inside", t + go[0] if np.isfinite(go[0]) else t] if joined else [t, 0.0, "scan", t])
+            else:  # does it come out of the model there?
+                go = base.through(P, o, False)
+                opens = go[0] < max(r, 4 * tol)
+                ends.append([t + go.max() + BEYOND, BEYOND, "open", t + go[0]] if opens else [t, 0.0, "scan", t])
+        return ends
+
+    ends = reaching(base, disc)
     length = _size("length", ends[0][3] + ends[1][3], np.hypot(a.rough, tol), typed)
+    if onto:
+        c, ends = c + shift, reaching(onto, disc + shift)
     free = [k for k in (0, 1) if ends[k][2] == "scan"] or [0, 1]
     for k in free:
         ends[k][0] += (length["value"] - length["measured"]) / len(free)
@@ -464,13 +531,13 @@ def _cylinder_part(a: Area, typed: dict, line) -> dict:
             "sizes": [size, length], "notes": notes, "flat": True}
 
 
-def _sphere_part(a: Area, typed: dict, line) -> dict:
+def _sphere_part(a: Area, typed: dict, line, onto: Base | None = None, shift=0.0) -> dict:
     q, side, on = _curved(a, "sphere")
     X, w = a.X[on], a.w[on]
     m = _measured(a, "sphere", q, side, on)
     size = _size("diameter", m["diameter"], m["pm"], typed)
     q = _with_radius(q, size["value"] / 2, X, w) if size["typed"] else q
-    c, r = q[:3], q[3]
+    c, r, X = q[:3] + shift, q[3], X + shift
     part = {"type": "sphere", "op": "add" if side > 0 else "subtract", "centre": c.tolist(), "radius": float(r), "sizes": [size], "notes": [], "flat": True}
     if a.way is None:
         return part
@@ -482,7 +549,7 @@ def _sphere_part(a: Area, typed: dict, line) -> dict:
         for deep in (0.5, 0.25, 0.1, 0.05, 0.02, 0.0):
             z = max(low - deep * r - OVERLAP, -r)
             ring = c + z * a.way + np.sqrt(max(0.0, r * r - z * z)) * (np.cos(th)[:, None] * u + np.sin(th)[:, None] * v)
-            if z <= -r or (a.base.off(ring) < 0).all():
+            if z <= -r or ((onto or a.base).off(ring) < 0).all():
                 break
     else:  # all of it that is in the model, below where it opens
         z = -r
@@ -493,13 +560,9 @@ def _sphere_part(a: Area, typed: dict, line) -> dict:
 
 
 # ---- a detail ------------------------------------------------------------------------------------------------------------------
-def _judge(a: Area, part: dict, scan) -> dict:
-    """What the part changes in the model, and how much of the area that explains: 1 when the area lies on the new model, 0 when it is as far
-    from it as before; less for each bit of new surface that the scan does not show."""
-    import open3d as o3d
-    import trimesh
-
-    body = a.base.body
+def _change(base: Base, part: dict) -> tuple:
+    """What the part changes in the model: (the model with it, that change alone as a mesh, the part's volume)."""
+    body = base.body
     m = sl._make(part, 1.0, np.zeros(3))
     if m.is_empty():
         raise NoFit("nothing")
@@ -508,29 +571,43 @@ def _judge(a: Area, part: dict, scan) -> dict:
         raise NoFit("nothing")
     if part["op"] == "add" and len(now.decompose()) > len(body.decompose()):
         raise NoFit("nojoin")
-    get = lambda m: (np.asarray(m.vert_properties)[:, :3], np.asarray(m.tri_verts).astype(np.int64))  # noqa: E731
-    V, F = get(now.to_mesh64())
+    return now, dict(zip("vf", _mesh(change))), float(m.volume())
+
+
+def _mesh(m) -> tuple:
+    m = m.to_mesh64()
+    return np.asarray(m.vert_properties)[:, :3], np.asarray(m.tri_verts).astype(np.int64)
+
+
+def _judge(a: Area, part: dict, scan) -> dict:
+    """What the part changes in the model, and how much of the area that explains: 1 when the area lies on the new model, 0 when it is as far
+    from it as before; less for each bit of new surface that the scan does not show."""
+    import open3d as o3d
+    import trimesh
+
+    now, drawn, volume = _change(a.base, part)
+    V, F = _mesh(now)
     scene = o3d.t.geometry.RaycastingScene()
     scene.add_triangles(a.base.T(V), o3d.core.Tensor(F.astype(np.uint32)))
     left = scene.compute_distance(a.base.T(a.X)).numpy().astype(float)
     explained = 1 - float((a.w * left).sum() / (a.w * np.abs(a.d)).sum())
-    V, F = get(change.to_mesh64())
-    P, _ = trimesh.sample.sample_surface(trimesh.Trimesh(V, F, process=False), 1500, seed=0)
+    P, _ = trimesh.sample.sample_surface(trimesh.Trimesh(drawn["v"], drawn["f"], process=False), 1500, seed=0)
     P = P[np.abs(a.base.off(P)) > 1e-4]  # what is new, not where it meets the model
     bare = float((scan.compute_distance(a.base.T(P)).numpy() > max(ABSORB * a.base.tol, 0.35 * a.high)).mean()) if len(P) else 0.0
     explained, bare = round(explained, 6), round(bare, 6)  # Open3D's distances differ in the last digits from one run to the next
-    return {"explained": explained, "bare": bare, "score": round(explained * (1 - bare), 6), "drawn": {"v": V, "f": F}, "volume": float(m.volume())}
+    return {"explained": explained, "bare": bare, "score": round(explained * (1 - bare), 6), "drawn": drawn, "volume": volume}
 
 
-def _part(a: Area, kind: str, typed: dict, line) -> dict:
+def _part(a: Area, kind: str, typed: dict, line, *on) -> dict:
     if kind in ("rectangle", "circle"):
-        return _flat_part(a, kind, typed, line)
-    return (_cylinder_part if kind == "cylinder" else _sphere_part)(a, typed, line)
+        return _flat_part(a, kind, typed, line, *on)
+    return (_cylinder_part if kind == "cylinder" else _sphere_part)(a, typed, line, *on)
 
 
-def make(a: Area, kind: str, scan, typed: dict | None = None, line=None) -> dict:
+def make(a: Area, kind: str, scan, typed: dict | None = None, line=None, onto=None) -> dict:
     """The area as one clean part of this kind, in units of the size. ``scan``: the scan's mesh as an Open3D scene. ``typed``: sizes to use instead
-    of the measured ones. ``line``: whether to line it up with the model (None: if the scan leaves it open). Raises ``NoFit`` when it is none."""
+    of the measured ones. ``line``: whether to line it up with the model (None: if the scan leaves it open). ``onto``: the model
+    it is put on, when that is another than the one it is measured against, and how far the surface there moved. Raises ``NoFit`` when it is none."""
     part = _part(a, kind, {}, line)
     seen = _judge(a, part, scan)  # whether it is one is the scan's to say, whatever sizes are typed
     if seen["score"] < EXPLAINS:
@@ -543,9 +620,9 @@ def make(a: Area, kind: str, scan, typed: dict | None = None, line=None) -> dict
         warn.append({"what": "dent"})
     if seen["score"] < WELL:
         warn.append({"what": "loose", "value": seen["score"]})
-    if typed:
-        part = _part(a, kind, typed, line)
-        seen.update({k: x for k, x in _judge(a, part, scan).items() if k in ("drawn", "volume")})
+    if typed or onto:
+        part = _part(a, kind, typed or {}, line, *(onto or ()))
+        _, seen["drawn"], seen["volume"] = _change(onto[0] if onto else a.base, part)
     part.pop("flat")
     return {**part, "kind": kind, "rough": a.rough, "high": a.high, **seen, "warn": warn}
 
@@ -559,6 +636,106 @@ def suggest(a: Area, scan) -> tuple[list[dict], dict]:
         except NoFit as e:
             no[kind] = e.why
     return sorted(found, key=lambda p: -round(p["score"] * WORTH[p["kind"]], 6)), no
+
+
+# ---- one the scan is too weak to show -----------------------------------------------------------------------------------------
+def side(base: Base, i: np.ndarray) -> int:
+    """Whether the scan goes out (1) or in (-1) at the marked faces, or shows neither (0). A dent far too soft to measure still tells the
+    side: what counts is how far its middle is in or out of a ring around it, against the same at other places nearby."""
+    s = base.s
+    try:
+        a = Area(base, i)
+        if a.high > CLEAR * a.rough:
+            return a.sign
+    except NoFit:
+        pass
+    X, w = s.FX[i], s.FA[i]
+    c = np.average(X, axis=0, weights=w)
+    r = float(np.sqrt(np.average(((X - c) ** 2).sum(1), weights=w))) * 1.42 + s.h  # of a round area
+    way = _unit(w @ base.way(X))
+    near = np.flatnonzero((np.linalg.norm(s.FX - c, axis=1) < 7 * r) & (s.FN @ way > 0.3))
+    P, A, d = s.FX[near], s.FA[near], np.clip(base.d[near], -4 * ABSORB * base.tol, 4 * ABSORB * base.tol)
+
+    def stands(at) -> float:
+        """How far the scan is out at a place, against a ring around it."""
+        x = np.linalg.norm(P - at, axis=1) / r
+        inner, ring = A * np.exp(-1.5 * x ** 2) * (x < 1.3), A * ((x > 1.4) & (x < 2.3))
+        if ring.sum() * s.area < 0.5 * np.pi * r * r * (2.3 ** 2 - 1.4 ** 2):
+            return np.nan  # by the edge of a face there is no all around
+        return float(np.average(d, weights=inner) - np.average(d, weights=ring))
+
+    u, v = _frame(way)
+    around = [base.foot(c + r * k * (np.cos(t) * u + np.sin(t) * v))[0] for k, m in ((3.0, 8), (4.6, 12)) for t in np.arange(m) * 2 * np.pi / m]
+    off, others = stands(c), np.array([stands(x) for x in around])
+    others = others[np.isfinite(others)]
+    if not np.isfinite(off) or len(others) < 5:
+        return 0
+    return 0 if abs(off) < SHOWN * max(sl.FLOOR, float(np.sqrt(np.mean(np.sort(others ** 2)[: int(np.ceil(0.85 * len(others)))])))) else int(np.sign(off))
+
+
+def by_hand(base: Base, i: np.ndarray, kind: str, typed: dict, said: int = 0, line=None, onto=None) -> dict:
+    """What the user says is at the marked faces, at exactly the sizes typed: a round hole or peg, a rectangular pocket or block, or a slot with round
+    ends. Its middle is the area's (of what goes in or out there, when the scan shows it), its direction the model's own surface there, and the way
+    it lies the area's own or the model's. ``said``: 1 adds, -1 cuts, for where the scan shows neither. Without all its sizes, or a side, there is no
+    part yet: ``need`` says what is missing."""
+    s = base.s
+    if len(i) < MIN_FACES:
+        raise NoFit("tiny")
+    shown = side(base, i)
+    sign, X, w = shown or said, s.FX[i], s.FA[i]
+    if shown:
+        d = np.maximum(shown * (base.d[i] - np.quantile(shown * base.d[i], 0.1) * shown), 0)
+        w = w * d
+    at, n, _ = base.foot(np.average(X, axis=0, weights=w))
+    if s.FA[i][base.way(X) @ n > 0.6].sum() < 0.7 * s.FA[i].sum():
+        raise NoFit("edge")
+    u, v = _frame(n)
+    U = (s.FX[i] - at) @ np.c_[u, v]
+    L, V = np.linalg.eigh(np.cov(U.T, aweights=s.FA[i]))
+    long = V[0, 1] * u + V[1, 1] * v if L[1] > 1.4 * L[0] else None
+    across = [4 * float(np.sqrt(x)) for x in L[::-1]]  # of an ellipse with that spread
+    notes, own = [], [(_unit(g - (g @ n) * n), k) for g, k in base.dirs if np.linalg.norm(g - (g @ n) * n) > 0.7]
+    if long is not None and own and line is not False:
+        g, k = min(own, key=lambda x: round(_angle(long, x[0]), 6))
+        if _angle(long, g) < 2 * NEAR:
+            notes.append({"what": "turned", "to": k, "angle": _angle(long, g)})
+            long = g
+    if long is None:
+        long = own[0][0] if own else u
+    out = {"side": sign, "shown": shown != 0, "across": across, "need": [k for k in SIZES[kind] if k not in typed], "part": None}
+    if out["need"] or not sign:
+        return out
+    move, model = np.zeros(3), base
+    if onto:
+        model, move = onto
+        at = at + move
+        at = at - _reach(model, at + 1e-4 * n, n, 1) * n + 1e-4 * n
+        if not np.isfinite(at).all():
+            raise NoFit("nojoin")
+    half = [typed["diameter"] / 2] * 2 if kind == "circle" else [typed["length"] / 2, typed["width"] / 2]
+    if kind == "slot" and half[0] < half[1]:  # its round ends are at the ends of its longer side
+        long, half = np.cross(n, long), half[::-1]
+    e, f = long, np.cross(n, long)
+    top = at @ n + sign * typed["height"]
+    P = _grid({"at": at, "u": e, "v": f, "half": half}, kind)
+    if sign > 0:
+        ends = _placed(model, 1, P + typed["height"] * n, n, top)
+    else:
+        ends = _placed(model, -1, P - 1e-4 * n, n, at @ n - 1e-4)
+        ends[0]["offset"] = float(-top)
+        if (model.off(P - (typed["height"] + 2 * OVERLAP) * n) > 0).mean() > 0.5:  # right through: out of the other side cleanly
+            ends[0].update(offset=float(-top + BEYOND), beyond=BEYOND, how="open")
+    middle = at + sign * typed["height"] * n
+    part = {"op": "add" if sign > 0 else "subtract", "kind": kind, "notes": notes if kind != "circle" else [], "sizes": [_size(k, typed[k], 0.0, typed) for k in SIZES[kind]]}
+    if kind == "rectangle":
+        ends += [{"normal": (k * g).tolist(), "offset": float(k * g @ middle + h), "how": "scan", "by": None, "beyond": 0.0} for g, h in ((e, half[0]), (f, half[1])) for k in (1, -1)]
+        part.update(type="block", faces=ends)
+    else:
+        part.update(type="cylinder", centre=middle.tolist(), axis=n.tolist(), radius=half[1], ends=ends)
+        if kind == "slot":
+            part.update(type="slot", along=e.tolist(), straight=2 * (half[0] - half[1]))
+    _, part["drawn"], part["volume"] = _change(model, part)
+    return {**out, "part": {**part, "rough": 0.0, "high": float(abs(np.average(base.d[i], weights=s.FA[i]))), "warn": []}, "way": n}
 
 
 def fill(base: Base, i: np.ndarray) -> np.ndarray:

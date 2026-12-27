@@ -2,7 +2,8 @@
 
 shapes/details.json lists them in the order they were made: which area was marked, what it is (shapedetail.KINDS), the sizes that were typed,
 and nothing that follows from those: a detail's part is worked out again (``settle``) from the scan and the model without it whenever it is
-shown or built, so it goes with the parts it stands on. The marked area is a file beside it: the faces of the mesh it was marked on,
+shown or built, so it goes with the parts it stands on, and with the sizes typed for them (shapeedit.py). One the scan is too weak to measure can be given by
+hand (``by_hand``): what it is and all its sizes are then the user's. The marked area is a file beside it: the faces of the mesh it was marked on,
 and where they are (``at``, ``way``, ``area``).
 
 Finding the shapes again, with whatever tolerance, leaves them all. On another mesh (cleaned again, or edited) the area is looked for where it was, if
@@ -40,7 +41,8 @@ def words(w: dict, kind: str | None = None) -> dict:
         "noflat": "there is no flat face in it", "outline": f"its outline is no {'circle' if kind == 'circle' else 'rectangle'}: the two share only {share}",
         "nocurve": "it is not round that way, or too little of it is there to tell", "bend": "it curves the other way: hollow where it stands out, or bulging where it goes in",
         "nojoin": "it would not touch the model", "nothing": "it would change nothing: the model has it already", "poor": f"it would explain only {share} of the area",
-        "none": "no clean shape fits it",
+        "none": "no clean shape fits it", "edge": "it lies on more than one side of the model. Mark one of them",
+        "turned": "the scan now shows the other side of it than when you added it: check it",
         "rough": "It is barely bigger than the scan's roughness, so its measured sizes are unreliable. Type the real ones if you know them.",
         "dent": "The scan shows a rounded shape here and no flat face, as it does with small holes: its size and depth are rough. Type the real ones if you know them.",
         "loose": f"A rough match: it explains {share} of the area."}[w["what"]]}
@@ -96,9 +98,9 @@ class Ground:
         """The model these parts make, against the scan; the last few are kept."""
         from . import shapedetail as sd
 
-        k = hashlib.sha256(json.dumps([{x: y for x, y in p.items() if x in ("type", "op", "origin", "centre", "axis", "radius", "ends", "faces")} for p in chosen]).encode()).hexdigest()
+        k = hashlib.sha256(json.dumps([{x: y for x, y in p.items() if x in ("type", "op", "origin", "centre", "axis", "radius", "ends", "faces", "along", "straight")} for p in chosen]).encode()).hexdigest()
         if k not in self.bases:
-            while len(self.bases) > 7:
+            while len(self.bases) > 15:
                 self.bases.pop(next(iter(self.bases)))
             self.bases[k] = sd.Base(self.s, chosen, surfaces, self.tol)
         return self.bases[k]
@@ -153,8 +155,8 @@ def _lengths(typed: dict, size: float, mm: float | None) -> dict:
     return {k: (x["value"] / 100 if x["unit"] == "u" else x["value"] / (mm or x["mm"]) / size) for k, x in typed.items()}
 
 
-def _in_scan(part: dict, x: dict, g: Ground, a, moved: bool) -> tuple[dict, dict]:
-    """A detail's part and the surface it rests on, as shapemodel.py's list has them, in the scan's units."""
+def _in_scan(part: dict, x: dict, g: Ground, i, way, moved: bool) -> dict:
+    """A detail's part as shapemodel.py's list has them, in the scan's units. ``i``: its faces, ``way``: how it faces."""
     from . import shapesolid as sl
 
     s, k = g.s, g.s.size
@@ -163,43 +165,96 @@ def _in_scan(part: dict, x: dict, g: Ground, a, moved: bool) -> tuple[dict, dict
     notes = [{**n, **({"off": n["off"] * k} if "off" in n else {})} for n in part.pop("notes")]
     drawn = part.pop("drawn")
     out = sl.to_scan(part, k, s.centre)
-    faces = g.whole(a.i)
-    at = np.average(g.at[faces], axis=0, weights=g.area[faces])
+    way = None if way is None else np.asarray(way).tolist()
     out.update(id=x["id"], origin="user", on=[x["id"]], use=x["use"], proposed=True, why=[], measures=measures, notes=notes, moved=moved, warn=[words(w) for w in part["warn"]], rough=part["rough"] * k,
-               high=part["high"] * k, way=None if a.way is None else a.way.tolist(), rev=x["rev"], drawn={"v": np.round(drawn["v"] * k + s.centre, max(0, 6 - int(np.floor(np.log10(k))))).tolist(), "f": drawn["f"].tolist()})
-    kind = {"cylinder": "cylinder", "sphere": "sphere"}.get(part["kind"], "plane")
-    surface = {"id": x["id"], "origin": "user", "of": [], "kind": kind, "share": float(s.FA[a.i].sum()), "at": at.tolist(), "facing": None if a.way is None else a.way.tolist(),
-               "error": part["rough"] * k, "steady": True, "was": [], "notes": []}
-    return out, surface
+               high=part["high"] * k, way=way, rev=x["rev"], drawn={"v": np.round(drawn["v"] * k + s.centre, max(0, 6 - int(np.floor(np.log10(k))))).tolist(), "f": drawn["f"].tolist()})
+    if x.get("by_hand"):
+        out["by_hand"] = True
+    return out
 
 
-def settle(g: Ground, m: dict, details: list[dict], mm: float | None, until: str | None = None) -> list[dict]:
-    """The details worked out one by one, each against the model with those before it: {id, use, kind, part or None, why, faces, …}. ``m``: the
-    list of parts (shapemodel.choose). ``until``: stop before this one."""
+def _surface(g: Ground, i: np.ndarray, part: dict) -> dict:
+    """The surface a detail rests on, as that list has them."""
+    faces = g.whole(i)
+    return {"id": part["id"], "origin": "user", "of": [], "kind": part["kind"] if part["kind"] in ("cylinder", "sphere") else "plane", "share": float(g.s.FA[i].sum()),
+            "at": np.average(g.at[faces], axis=0, weights=g.area[faces]).tolist(), "facing": part["way"], "error": part["rough"], "steady": True, "was": [], "notes": []}
+
+
+class Model:
+    """The parts so far, as measured (what a detail is measured against) and with the sizes typed for them (what it is put on). They are the same
+    list when none are."""
+
+    def __init__(self, g: Ground, m: dict, now: dict | None = None):
+        self.g, self.surfaces = g, m["surfaces"]
+        self.was = [p for p in m["parts"] if p["use"]]
+        how = (now or {}).get("how")
+        self.now = [p for p in now["parts"] if p["use"]] if how else None
+        self.by = [how[p["id"]]["by"] for p in self.was] if how else []
+
+    @property
+    def base(self):
+        return self.g.base(self.was, self.surfaces)
+
+    def onto(self, i: np.ndarray):
+        """The model with its typed sizes and how far the surface under these faces moved, or None when it is the one measured."""
+        from .shapeedit import displaced
+
+        if self.now is None:
+            return None
+        s, base = self.g.s, self.base
+        at, _, j = base.foot(np.average(s.FX[i], axis=0, weights=s.FA[i]))
+        by = np.zeros(3) if j < 0 else displaced(at * s.size + s.centre, self.was[j], self.now[j], self.by[j])
+        return self.g.base(self.now, self.surfaces), by / s.size
+
+    def work(self, x: dict, i: np.ndarray, mm: float | None, moved: bool = False) -> dict:
+        """A detail's part on this model, in the scan's units. Raises shapedetail.NoFit."""
+        from . import shapedetail as sd
+
+        g, onto, op = self.g, self.onto(i), (x.get("said") or {}).get("op")
+        typed = _lengths(x["typed"], g.s.size, mm)
+        if x.get("by_hand"):
+            got = sd.by_hand(self.base, i, x["kind"], typed, {"add": 1, "subtract": -1}.get(op, 0), x["line"], onto)
+            if got["part"] is None or op not in (None, got["part"]["op"]):
+                raise sd.NoFit("turned")
+            return _in_scan(got["part"], x, g, i, got["way"], moved)
+        a = sd.Area(self.base, i)
+        return _in_scan(sd.make(a, x["kind"], g.scan, typed, x["line"], onto), x, g, i, a.way, moved)
+
+    def add(self, x: dict, i: np.ndarray, mm: float | None, moved: bool) -> dict:
+        """The same, and it is in the model from now on when it is used."""
+        part = self.work(x, i, mm, moved)
+        if x["use"] and self.now is not None:
+            was = Model(self.g, {"parts": self.was, "surfaces": self.surfaces}).work(x, i, mm, moved)
+            by = self.onto(i)[1] * self.g.s.size
+            self.was, self.now, self.by = [*self.was, was], [*self.now, part], [*self.by, by]
+        elif x["use"]:
+            self.was = [*self.was, part]
+        return part
+
+
+def settle(g: Ground, m: dict, details: list[dict], mm: float | None, until: str | None = None, now: dict | None = None) -> tuple[list[dict], Model]:
+    """The details worked out one by one, each on the model with those before it: {id, use, kind, part or None, why, faces, …}, and that model. ``m``: the
+    list of parts (shapemodel.choose), ``now``: the same with the sizes typed for them (shapeedit.settle). ``until``: stop before this one."""
     from . import shapedetail as sd
 
-    chosen, out = [p for p in m["parts"] if p["use"]], []
+    model, out = Model(g, m, now), []
     for x in details:
         if x["id"] == until:
             break
-        item = {"id": x["id"], "use": x["use"], "kind": x["kind"], "typed": x["typed"], "line": x["line"], "rev": x["rev"], "said": x.get("said"), "part": None, "why": None,
-                "surface": None, "faces": None, "moved": False}
+        item = {"id": x["id"], "use": x["use"], "kind": x["kind"], "typed": x["typed"], "line": x["line"], "rev": x["rev"], "said": x.get("said"), "by_hand": bool(x.get("by_hand")),
+                "part": None, "why": None, "surface": None, "faces": None, "moved": False}
         out.append(item)
         faces, item["moved"] = _place(g, x)
         if faces is None:
             item["why"] = words({"what": "gone"})
             continue
-        item["faces"] = faces
+        item["faces"], i = faces, g.split(faces)
         try:
-            a = sd.Area(g.base(chosen, m["surfaces"]), g.split(faces))
-            part = sd.make(a, x["kind"], g.scan, _lengths(x["typed"], g.s.size, mm), x["line"])
+            item["part"] = model.add(x, i, mm, item["moved"])
+            item["surface"] = _surface(g, i, item["part"])
         except sd.NoFit as e:
             item["why"] = words(e.why, x["kind"])
-            continue
-        item["part"], item["surface"] = _in_scan(part, x, g, a, item["moved"])
-        if x["use"]:
-            chosen = [*chosen, item["part"]]
-    return out
+    return out, model
 
 
 # ---- asked for by the page ---------------------------------------------------------------------------------------------------
@@ -218,11 +273,10 @@ def _faces(text, count: int) -> np.ndarray:
     return faces
 
 
-def _typed(d, kind: str, size: float, mm: float | None) -> dict:
-    from .shapedetail import SIZES
-
-    if not isinstance(d, dict) or set(d) - set(SIZES[kind]):
-        raise ValueError(f"typed: sizes of a {kind}: {', '.join(SIZES[kind])}")
+def _typed(d, names: tuple, size: float, mm: float | None) -> dict:
+    """Sizes as the page sends them, checked: {name: {"value", "unit"}}, of these names."""
+    if not isinstance(d, dict) or set(d) - set(names):
+        raise ValueError(f"typed: sizes by name: {', '.join(names) or 'this one has none to type'}")
     out = {}
     for k, x in d.items():
         value, unit = (x.get("value"), x.get("unit")) if isinstance(x, dict) else (None, None)
@@ -254,14 +308,25 @@ def _choice(found: dict, body: dict, mine: list[dict]) -> tuple[dict, list[dict]
     return m, [{**x, "use": use.get(x["id"], "in" if x["use"] else "out") == "in"} for x in mine]
 
 
+def choice(found: dict, body: dict, ws: Workspace) -> dict:
+    """The found parts as the page has them now."""
+    return _choice(found, body, load(ws)["list"])[0]
+
+
 def _page(x: dict) -> dict:
     return {k: y for k, y in x.items() if k not in ("faces", "surface")}
 
 
-def listed(g: Ground, found: dict, body: dict, mm: float | None) -> dict:
-    """All the details, worked out with the parts the page has ticked."""
+def listed(g: Ground, found: dict, body: dict, mm: float | None, trial: dict | None = None) -> dict:
+    """The model as it would be built with the parts the page has ticked: the found parts with the sizes typed for them (and those ``trial`` has for
+    one of them, see shapeedit.py), the details worked out on them, the typed sizes that are for no part, and whether it all holds together."""
+    from . import shapeedit
+
     m, mine = _choice(found, body, load(g.ws)["list"])
-    return {"details": [_page(x) for x in settle(g, m, mine, mm)]}
+    now = shapeedit.settle(g.ws, found, m, mm, shapeedit.read(g.ws, found, m, trial, mm) if trial else None)
+    details, model = settle(g, m, mine, mm, now=now)
+    chosen = [p for p in now["parts"] if p["use"]] + [x["part"] for x in details if x["part"] and x["use"]]
+    return {"parts": now["parts"], "details": [_page(x) for x in details], "lost": now["lost"], "joined": shapeedit.joined(chosen, g.s.size, g.s.centre)}
 
 
 def _area(g: Ground, found: dict, body: dict) -> np.ndarray:
@@ -289,8 +354,9 @@ def _area(g: Ground, found: dict, body: dict) -> np.ndarray:
 
 
 def _read(g: Ground, found: dict, body: dict, mm: float | None):
-    """A detail as the page describes it, checked: (its faces, the model without it, the record it changes)."""
+    """A detail as the page describes it, checked: (all that are kept, the one it changes, its line, the model without it)."""
     from . import shapedetail as sd
+    from . import shapeedit
 
     if not isinstance(body, dict):
         raise ValueError("expected an object")
@@ -298,21 +364,25 @@ def _read(g: Ground, found: dict, body: dict, mm: float | None):
     old = next((x for x in d["list"] if x["id"] == k), None)
     if k is not None and old is None:
         raise ValueError("there is no such detail")
-    if line not in (None, True, False) or body.get("kind") not in (None, *sd.KINDS):
-        raise ValueError(f"kind: one of {', '.join(sd.KINDS)}; line: true, false or null")
+    hand, side = body.get("by_hand", False), body.get("side")
+    if not isinstance(hand, bool) or side not in (None, "add", "subtract"):
+        raise ValueError("by_hand: true or false; side: add, subtract or null")
+    kinds = sd.BY_HAND if hand else sd.KINDS
+    if line not in (None, True, False) or body.get("kind") not in (None, *kinds):
+        raise ValueError(f"kind: one of {', '.join(kinds)}; line: true, false or null")
     known = {x for y in sd.SIZES.values() for x in y}
     if not isinstance(body.get("typed", {}), dict) or set(body.get("typed", {})) - known:  # those of another kind are let be: the page keeps them
         raise ValueError(f"typed: sizes by name: {', '.join(sorted(known))}")
     m, mine = _choice(found, body, d["list"])
-    before = [x["part"] for x in settle(g, m, mine, mm, until=k) if x["part"] and x["use"]]
-    return d, old, line, g.base([p for p in m["parts"] if p["use"]] + before, m["surfaces"])
+    return d, old, line, settle(g, m, mine, mm, until=k, now=shapeedit.settle(g.ws, found, m, mm))[1]
 
 
 def attempt(g: Ground, found: dict, body: dict, mm: float | None) -> dict:
     """What an area would be: every kind it can be and why not the others, and its part as the kind asked for, or else the likeliest."""
     from . import shapedetail as sd
 
-    _, old, line, base = _read(g, found, body, mm)
+    _, old, line, model = _read(g, found, body, mm)
+    base = model.base
     out = {"kinds": {}, "suggested": None, "kind": body.get("kind"), "part": None, "why": None}
     if old and body.get("from") is None and body.get("faces") is None:  # it is opened again: its own area
         faces, _ = _place(g, old)
@@ -326,6 +396,8 @@ def attempt(g: Ground, found: dict, body: dict, mm: float | None) -> dict:
             i = sd.fill(base, i)
             faces = g.whole(i)
         out["faces"] = pack(faces)
+        if body.get("by_hand"):
+            return _given(g, model, i, body, line, mm, out)
         a = sd.Area(base, i)
     except sd.NoFit as e:
         return {**out, "faces": pack(faces), "why": words(e.why)}
@@ -337,13 +409,27 @@ def attempt(g: Ground, found: dict, body: dict, mm: float | None) -> dict:
         return {**out, "why": words({"what": "none"})}
     if kind in no:
         return {**out, "why": words(no[kind], kind)}
-    typed = _typed({k: x for k, x in (body.get("typed") or {}).items() if k in sd.SIZES[kind]}, kind, g.s.size, mm)
-    x = {"id": body.get("id") or "new", "use": True, "typed": typed, "rev": ""}
+    typed = _typed({k: x for k, x in (body.get("typed") or {}).items() if k in sd.SIZES[kind]}, sd.SIZES[kind], g.s.size, mm)
+    x = {"id": body.get("id") or "new", "use": True, "kind": kind, "line": line, "typed": typed, "rev": ""}
     try:
-        part = sd.make(a, kind, g.scan, _lengths(typed, g.s.size, mm), line)
+        out["part"] = model.work(x, i, mm)
     except sd.NoFit as e:
         return {**out, "why": words(e.why, kind)}
-    out["part"], _ = _in_scan(part, x, g, a, False)
+    return out
+
+
+def _given(g: Ground, model: Model, i: np.ndarray, body: dict, line, mm: float | None, out: dict) -> dict:
+    """``attempt`` for a detail the scan is too weak to measure: what is still to be said of it, and its part once nothing is."""
+    from . import shapedetail as sd
+
+    kind = out["kind"] = body.get("kind") or "circle"
+    typed = _typed({k: x for k, x in (body.get("typed") or {}).items() if k in sd.SIZES[kind]}, sd.SIZES[kind], g.s.size, mm)
+    said = {"add": 1, "subtract": -1}.get(body.get("side"), 0)
+    got = sd.by_hand(model.base, i, kind, _lengths(typed, g.s.size, mm), said, line, model.onto(i))
+    out["given"] = {"side": {1: "add", -1: "subtract", 0: None}[got["side"]], "shown": got["shown"], "need": got["need"], "across": [x * g.s.size for x in got["across"]]}
+    if got["part"]:
+        x = {"id": body.get("id") or "new", "use": True, "typed": typed, "rev": "", "by_hand": True}
+        out["part"] = _in_scan(got["part"], x, g, i, got["way"], False)
     return out
 
 
@@ -356,18 +442,22 @@ def save(g: Ground, found: dict, body: dict, mm: float | None) -> str:
         raise ValueError(f"a scan has room for {MOST} details")
     got = attempt(g, found, {**body, "fill": False}, mm)
     if got["part"] is None:
-        raise ValueError(f"no clean part comes out of this area: {got['why']['text']}")
+        if got["why"]:
+            raise ValueError(f"no clean part comes out of this area: {got['why']['text']}")
+        raise ValueError(f"still to be said: {', '.join(got['given']['need']) or 'side: add or subtract, as the scan shows neither'}")
     faces = _faces(got["faces"], len(g.f))
     from .shapedetail import SIZES
 
-    typed = _typed({k: x for k, x in (body.get("typed") or {}).items() if k in SIZES[body["kind"]]}, body["kind"], g.s.size, mm)
+    typed = _typed({k: x for k, x in (body.get("typed") or {}).items() if k in SIZES[body["kind"]]}, SIZES[body["kind"]], g.s.size, mm)
     name = old["id"] if old else f"u{d['next']}"
     area = f"detail-{name}-{time.time_ns()}.npz"
     np.savez_compressed(g.ws.folder(shapes.FOLDER) / area, faces=faces.astype(np.uint32), at=g.at[faces].astype(np.float32), way=g.way[faces].astype(np.float32), area=g.area[faces].astype(np.float32))
     p = got["part"]
     x = {"id": name, "area": area, "mesh": g.mesh, "cameras": g.cameras, "kind": body["kind"], "typed": typed, "line": body.get("line"), "use": True,
          "said": {"op": p["op"], "measures": p["measures"], "size": g.s.size}}
-    x["rev"] = hashlib.sha256(json.dumps([x["kind"], typed, x["line"], pack(faces)]).encode()).hexdigest()[:12]
+    if body.get("by_hand"):
+        x["by_hand"] = True
+    x["rev"] = hashlib.sha256(json.dumps([x["kind"], typed, x["line"], pack(faces), *(["by hand", p["op"]] if body.get("by_hand") else [])]).encode()).hexdigest()[:12]
     if old:
         d["list"][[y["id"] for y in d["list"]].index(name)] = x
     else:
@@ -386,7 +476,7 @@ def remove(ws: Workspace, name) -> None:
 
 def brief(ws: Workspace) -> list[dict]:
     """The details without working them out: what the page has while the shapes are out of date."""
-    return [{k: x.get(k) for k in ("id", "use", "kind", "said", "rev")} for x in load(ws)["list"]]
+    return [{k: x.get(k) for k in ("id", "use", "kind", "said", "rev", "by_hand")} for x in load(ws)["list"]]
 
 
 def used(ws: Workspace, use: dict) -> None:

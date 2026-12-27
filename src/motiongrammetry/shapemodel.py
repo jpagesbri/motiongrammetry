@@ -11,7 +11,8 @@ list and the scan's mesh alone, so a list from elsewhere, or edited, builds too.
   deviation.bin   how far each face of the scan's mesh is from the solid (float32; above 0: outside it)
   areas.bin       which area that is not in the model each face of the scan's mesh is in (uint16, its place + 1; 0: none)
 
-The user's own details (shapemarks.py) are parts of that list too, with ``origin`` "user".
+The user's own details (shapemarks.py) are parts of that list too, with ``origin`` "user". Sizes typed for a found part (shapeedit.py) are already in its
+form there; ``measures`` has them beside the measured ones, and ``with`` the parts another one went along with.
 
 The scan's own mesh is only read. Lengths are the reconstruction's units, so the real size is applied when they are shown or
 exported (exports.py). The model is outdated once that mesh changes or another search gives other shapes.
@@ -168,15 +169,18 @@ def ready(ws: Workspace) -> dict:
 
 
 def make(ws: Workspace, tidy: bool = True, use: dict | None = None, progress=None) -> dict:
-    """Build the model from the shapes last found, as proposed or with the user's choices, and the details the user marked."""
-    from . import shapemarks
+    """Build the model from the shapes last found, as proposed or with the user's choices, the sizes typed for them, and the details the user marked."""
+    from . import shapeedit, shapemarks
 
     found = ready(ws)
     mine = shapemarks.ids(ws)
+    mm = shapes.real_size(ws)
     m = choose(found, tidy, {k: x for k, x in (use or {}).items() if k not in mine})
     shapemarks.used(ws, {k: x for k, x in (use or {}).items() if k in mine})
     on = rest_on(found, m["surfaces"], shapes.labels(ws, found))
-    details = shapemarks.settle(shapemarks.ground(ws, found), m, shapemarks.load(ws)["list"], shapes.real_size(ws)) if mine else []
+    now = shapeedit.settle(ws, found, m, mm)
+    details = shapemarks.settle(shapemarks.ground(ws, found), m, shapemarks.load(ws)["list"], mm, now=now)[0] if mine else []
+    m["parts"], m["lost"] = list(now["parts"]), now["lost"]
     m["missing"] = [{"id": x["id"], "why": x["why"]} for x in details if x["use"] and not x["part"]]
     for x in details:
         if x["part"]:
@@ -184,8 +188,8 @@ def make(ws: Workspace, tidy: bool = True, use: dict | None = None, progress=Non
             m["surfaces"].append(x["surface"])
             on = on.copy()
             on[x["faces"]] = len(m["surfaces"])
-    if any(y["typed"] and y.get("unit") == "mm" for x in details if x["part"] and x["use"] for y in x["part"]["measures"]):
-        m["mm"] = shapes.real_size(ws)
+    if any(y["typed"] and y.get("unit") == "mm" for p in m["parts"] if p["use"] for y in p.get("measures", [])):
+        m["mm"] = mm
     return build(ws, m, on, progress)
 
 
@@ -236,8 +240,10 @@ def report(m: dict, mm: float | None) -> str:
     lines.append("Parts:")
     for p in m["parts"]:
         x = surfaces[p["on"][0]]
-        if "measures" in p:
+        if p.get("origin") == "user" and "measures" in p:
             what = f"your detail: {detail_text(p, t)}"
+        elif "edit" in p:
+            what = f"{ {'block': 'Block'}.get(p['type']) or shapes.KIND[p['type']]} {', '.join(p['on'])}: " + ", ".join(size_text(y, p["op"], t) for y in p["measures"])
         elif p["type"] == "block":
             what = f"Block {' x '.join(t(y) for y in p['sizes'])} of flat faces {', '.join(p['on'])}"
         else:
@@ -245,7 +251,11 @@ def report(m: dict, mm: float | None) -> str:
             what = f"{shapes.KIND[p['type']]} {p['on'][0]}: diameter {t(2 * p['radius'], pm)}" + (f" ± {t(pm, pm)}" if pm else "")
             what += f", length {t(p['length'], x['error'])}" if p["type"] == "cylinder" else ""
         does = "adds" if p["op"] == "add" else "cuts"
-        lines.append(f"  {p['id']}  {does if p['use'] else 'left out':8s}  {what}" + ("" if p["use"] else f" ({does})") + "".join(f"\n{'':16s}{why_text(w)}" for w in p["why"]) + "".join(f"\n{'':16s}{w['text']}" for w in p.get("warn", [])))
+        lines.append(f"  {p['id']}  {does if p['use'] else 'left out':8s}  {what}" + ("" if p["use"] else f" ({does})") + "".join(f"\n{'':16s}{why_text(w)}" for w in p["why"]) + "".join(f"\n{'':16s}{w['text']}" for w in p.get("warn", []))
+                     + (f"\n{'':16s}moved or changed with {', '.join(p['with'])}, whose sizes were typed" if p.get("with") else "")
+                     + (f"\n{'':16s}typed for an earlier search: the same part was found again, so check it" if p.get("edit", {}).get("again") else ""))
+    for x in m.get("lost", []):
+        lines.append(f"  {x['id']}  not used  the sizes typed for a {x['type']}: {x['why']['text']}")
     for x in m.get("missing", []):
         lines.append(f"  {x['id']}  not in it  your detail: {x['why']['text']}")
     s, d = m["solid"], m["deviation"]
@@ -274,13 +284,19 @@ def note_text(n: dict, t) -> str:
             "same": f"given the radius of {n.get('to')} (was {by} off)", "level": f"put level with {n.get('to')} (was {by} off)"}[n["what"]]
 
 
-NAMES = {"rectangle": ("block", "rectangular pocket"), "circle": ("round peg", "round hole"), "cylinder": ("cylinder", "hollow cylinder"), "sphere": ("sphere", "hollow sphere")}
+NAMES = {"slot": ("bar with round ends", "slot with round ends"), "rectangle": ("block", "rectangular pocket"), "circle": ("round peg", "round hole"), "cylinder": ("cylinder", "hollow cylinder"), "sphere": ("sphere", "hollow sphere")}
 
 
 def detail_text(p: dict, t) -> str:
-    cuts = p["op"] == "subtract"
-    size = lambda y: f"{('depth' if cuts else 'stands out') if y['key'] == 'height' else y['key']} {t(y['value'], 0 if y['typed'] else y['pm'])}" + (" (typed)" if y["typed"] else f" ± {t(y['pm'], y['pm'])}")  # noqa: E731
-    return f"{NAMES[p['kind']][cuts]}, {', '.join(size(y) for y in p['measures'])}"
+    return (f"{NAMES[p['kind']][p['op'] == 'subtract']}, {', '.join(size_text(y, p['op'], t) for y in p['measures'])}"
+            + (": typed, not measured from the scan" if p.get("by_hand") else ""))
+
+
+def size_text(y: dict, op: str, t) -> str:
+    name = ("depth" if op == "subtract" else "stands out") if y["key"] == "height" else y["key"]
+    if not y["typed"]:
+        return f"{name} {t(y['value'], y['pm'])} ± {t(y['pm'], y['pm'])}"
+    return f"{name} {t(y['value'], 0)} (typed" + (f", measured {t(y['measured'], y['pm'])})" if y["pm"] else ")")
 
 
 def was_text(x: dict, t) -> str:

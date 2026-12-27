@@ -47,9 +47,12 @@ Preview data is served in the raw SfM frame together with one 4x4 "scene" transf
   GET  /api/workspaces/<ws>/shapes/surface  their mesh with a label per face (shapes.surface)
   POST /api/workspaces/<ws>/shapes/build    {"tidy": bool, "parts": {id: in|out}} -> build the clean model from them
                                             (shapemodel.py), in a process of its own; same job, same cancel
-  POST /api/workspaces/<ws>/shapes/details  {"tidy", "parts"} -> the details the user marked, worked out with those parts (shapemarks.py)
-  POST /api/workspaces/<ws>/shapes/detail   {"tidy", "parts", "faces", "kind", "typed", "line", "id"} -> keep one, new or changed;
-                                            .../shapes/detail/try: only what it would be; .../shapes/detail/remove {"id"}
+  POST /api/workspaces/<ws>/shapes/details  {"tidy", "parts"} -> the model as it would be with those parts: with the sizes typed for them
+                                            (shapeedit.py) and the details the user marked worked out on them (shapemarks.py)
+  POST /api/workspaces/<ws>/shapes/part     {"tidy", "parts", "id", "typed", "hold"} -> keep the sizes typed for a found part (none: as
+                                            measured again); .../shapes/part/try: only what the model would be
+  POST /api/workspaces/<ws>/shapes/detail   {"tidy", "parts", "faces", "kind", "typed", "line", "id", "by_hand", "side"} -> keep one, new or changed;
+                                            .../shapes/detail/try: only what it would be; .../shapes/detail/remove {"id"}: of a detail, or of typed sizes
   GET  /api/workspaces/<ws>/shapes/solid    that model's mesh with the part each face comes from; .../shapes/deviation: the scan's
                                             mesh with each face's distance from it
   POST /api/workspaces/<ws>/duplicate       {"name", "reconstruction": bool} -> copy to try other settings
@@ -123,7 +126,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import numpy as np
 
-from .. import capture, exports, scale, shapemarks, shapemodel, shapes
+from .. import capture, exports, scale, shapeedit, shapemarks, shapemodel, shapes
 from ..checks import apart_diag
 from ..diagnostics import EXIT_CANCELLED, EXIT_GATE, EXIT_PREFLIGHT, warn
 from ..workspace import RAW_MESH, STAGES, UPSTREAM, Workspace
@@ -1236,21 +1239,27 @@ class App:
         return self.shapes(ws)
 
     def details(self, ws: Workspace, what: str, body: dict) -> dict:
-        """The details the user marked on the scan: worked out (``list``, ``try``), kept or removed."""
+        """The model as it would be with the parts ticked (``list``), a detail the user marks (``try``, ``save``), sizes typed for a part (``part/try``,
+        ``part``), and either removed."""
         if not isinstance(body, dict):
             raise ValueError("expected an object")
-        if what in ("save", "remove"):
+        if what in ("save", "remove", "part"):
             job, search = self.job(ws), self.searches.get(ws.root.name)
             if job and job.status == "running" or search and search.status == "running":
-                raise RuntimeError("this scan is being worked on: change its details when that has finished")
+                raise RuntimeError("this scan is being worked on: change its parts when that has finished")
         if what == "remove":
-            shapemarks.remove(ws, body.get("id"))
+            (shapeedit if isinstance(body.get("id"), str) and body["id"].startswith("e") else shapemarks).remove(ws, body.get("id"))
             return self.shapes(ws)
         found, mm = shapemodel.ready(ws), shapes.real_size(ws)
         with self.ground_lock:
             if self.ground is None or self.ground.key != shapemarks.key(ws, found):
                 self.ground = None  # not two of them at once
                 self.ground = shapemarks.ground(ws, found)
+            if what == "part/try":
+                return shapemarks.listed(self.ground, found, body, mm, body)
+            if what == "part":
+                shapeedit.save(ws, found, shapemarks.choice(found, body, ws), body, mm)
+                return self.shapes(ws)
             if what == "save":
                 name = shapemarks.save(self.ground, found, body, mm)
                 return {**self.shapes(ws), "saved": name}
@@ -2034,7 +2043,7 @@ def make_handler(app: App, allow_hosts=()):
             if len(parts) == 5 and parts[:2] == ["api", "workspaces"] and parts[3:] == ["shapes", "build"]:
                 return self._json(app.build_model(app.ws(parts[2]), self._body()))
             if len(parts) in (5, 6) and parts[:2] == ["api", "workspaces"] and parts[3] == "shapes":
-                what = {"details": "list", "detail": "save", "detail/try": "try", "detail/remove": "remove"}.get("/".join(parts[4:]))
+                what = {"details": "list", "detail": "save", "detail/try": "try", "detail/remove": "remove", "part": "part", "part/try": "part/try"}.get("/".join(parts[4:]))
                 if what:
                     return self._json(app.details(app.ws(parts[2]), what, self._body()))
             if len(parts) == 5 and parts[:2] == ["api", "workspaces"] and parts[3:] == ["upload", "discard"]:

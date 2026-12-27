@@ -546,6 +546,8 @@ def to_scan(part: dict, size: float, centre) -> dict:
             out[k] = [{**f, "offset": f["offset"] * size + float(np.dot(f["normal"], c)), "beyond": f["beyond"] * size} for f in part[k]]
     if "corners" in part:
         out["corners"] = (np.array(part["corners"]) * size + c).tolist()
+    if "straight" in part:
+        out["straight"] = part["straight"] * size
     if part["type"] == "cylinder":
         t = _span(out)
         out.update(length=float(np.ptp(t) - sum(e["beyond"] for e in out["ends"])), centre=(np.array(out["centre"]) + np.array(out["axis"]) * t.mean()).tolist())
@@ -634,7 +636,12 @@ def _make(part: dict, size: float, centre: np.ndarray):
     slant[tilt > 1 - 1e-12] = 0
     j, k = (0, 1) if t[0] < t[1] else (1, 0)
     lo, hi = t[j] - 1.01 * slant[j], t[k] + 1.01 * slant[k]
-    m = Manifold.cylinder(hi - lo, r, r, SEGMENTS).transform(np.c_[u, b, a, c + lo * a])
+    if part["type"] == "slot":  # a cylinder drawn out along ``along``: its two round ends are ``straight`` apart
+        u = _unit(np.array(part["along"], float))
+        b, by = np.cross(a, u), part["straight"] / size / 2 * u
+        m = Manifold.batch_hull([Manifold.cylinder(hi - lo, r, r, SEGMENTS).transform(np.c_[u, b, a, c + lo * a + x]) for x in (-by, by)])
+    else:
+        m = Manifold.cylinder(hi - lo, r, r, SEGMENTS).transform(np.c_[u, b, a, c + lo * a])
     return _trim(m, [f for f, x in zip(planes, slant) if x])
 
 
