@@ -18,7 +18,7 @@ from playwright.sync_api import expect  # noqa: E402
 from motiongrammetry import checks  # noqa: E402
 from motiongrammetry.workspace import Workspace  # noqa: E402
 from scan_fixture import EMPTY, KEYFRAMES, SCAN  # noqa: E402
-from test_phone import ALL, Job, browser_context_args, fits, progress, size  # noqa: E402,F401
+from test_phone import ALL, Job, browser_context_args, fits, menu, progress, size  # noqa: E402,F401
 from ui import Fingers, frames_drawn  # noqa: E402
 
 N = KEYFRAMES
@@ -130,6 +130,26 @@ def test_tapping_a_camera_opens_its_photo_a_turn_or_a_pinch_over_it_does_not(pag
     expect(page.locator("#view")).to_have_attribute("data-cam", str(int(c["name"][1:3])))  # and it is marked in 3D
     page.go_back()  # as the tabs: not a step back
     expect(page.locator("#mpCards")).to_be_visible()
+
+
+def test_the_thumbnail_is_chosen_with_the_fingers(page, app):
+    progress(page)
+    menu(page, "Choose the thumbnail")
+    expect(page.locator("#thFrame")).to_be_visible()
+    expect(page.locator("#mpPanel")).to_be_hidden()
+    expect(page.locator("#loading")).to_be_hidden()
+    fits(page, "choosing the thumbnail")
+    frame, bar, say = (page.locator(s).bounding_box() for s in ("#thFrame", "#thBar", "#thSay"))
+    assert say["y"] + say["height"] <= frame["y"] and frame["y"] + frame["height"] <= bar["y"]
+    before = look(page)
+    Fingers(page).pinch(*middle(page, "#view canvas"), 80, 200)
+    assert look(page) != before
+    page.locator("#view canvas").first.tap()  # a tap opens no photo here
+    expect(page.locator("#thFrame")).to_be_visible()
+    page.locator("#thSave").tap()
+    expect(page.locator("#thFrame")).to_be_hidden()
+    expect(page.locator("#mpPanel")).to_be_visible()
+    assert (app.root / SCAN / ".ui" / "thumbnail.jpg").is_file()
 
 
 def test_no_camera_opens_through_the_model_or_when_they_are_off(page, app):

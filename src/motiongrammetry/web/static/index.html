@@ -116,6 +116,13 @@
   .orient .or-save { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 10px; }
   .orient .btn.armed { border-color: var(--warn); color: var(--warn); }
   .view.picking canvas, .view.measuring canvas { cursor: crosshair; }
+  /* choosing the thumbnail: what is inside the frame is the picture, the rest of the view is dimmed */
+  .th-frame, .th-bar { position: absolute; }
+  .th-frame { z-index: 2; box-sizing: border-box; border: 2px solid var(--accent); border-radius: 6px; box-shadow: 0 0 0 9999px rgba(8,10,14,.62); pointer-events: none; }
+  .th-bar { z-index: 5; left: 50%; bottom: 8px; transform: translateX(-50%); display: flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; }
+  .th-frame[hidden], .th-bar[hidden] { display: none; }
+  .th-say { position: absolute; z-index: 5; left: 50%; top: 10px; transform: translateX(-50%); font-size: 12px; text-align: center; color: var(--text); pointer-events: none; }
+  .view.framing { overflow: hidden; } .view.framing .stats { display: none; } .view.framing .overlay { z-index: 3; }
   /* the model's size, a line of the Layers box, and the Real size panel it opens */
   .sizeline { display: flex; align-items: center; gap: 6px; width: 100%; margin-top: 6px; padding: 6px 0 0; border: 0; border-top: 1px solid var(--line);
     background: none; color: var(--muted); font: inherit; font-size: 11px; line-height: 1.35; text-align: left; cursor: pointer; }
@@ -432,6 +439,11 @@
             </div>
             <div class="loading" id="loading">loading…</div>
             <div class="stats" id="stats"></div>
+            <div class="th-frame" id="thFrame" hidden><!-- choosing the thumbnail (see "thumbnail") --></div>
+            <div class="th-say" id="thSay" aria-live="polite"></div>
+            <div class="th-bar" id="thBar" role="group" aria-label="Thumbnail" hidden><button class="btn primary" id="thSave">Use as thumbnail</button>
+              <button class="btn" id="thAuto" title="forget your picture: the app takes one itself, after each new result">Automatic</button>
+              <button class="btn" id="thCancel">Cancel</button></div>
           </main>
           <div class="pvside" id="pvSide" hidden>  <!-- only while orienting, setting the real size or looking at shapes -->
             <section id="orientHome" hidden></section>
@@ -540,7 +552,9 @@ mountTopbar('scan', {
     ...(w.video || w.upload ? [] : [{ id: 'fast-video', label: 'Upload a Fast version…', disabled: !!noFast, run: () => chooseVideo(w.name, false, false, true),
       title: noFast || 'the video is made smaller here first: quicker to send and to build, less detail' }]),
     ...(w.video || w.stages?.sfm ? [{ id: 'add-video', label: 'Add a video…', disabled: !!addLocked(w), run: () => chooseVideo(w.name, false, true),
-      title: addLocked(w) || 'another video of the same object, for a side that is missing: it is added if it joins what is there' }] : [])],
+      title: addLocked(w) || 'another video of the same object, for a side that is missing: it is added if it joins what is there' }] : []),
+    { id: 'thumbnail', label: 'Choose the thumbnail…', disabled: !hasModel(w), run: () => thumbChoose(w.name),
+      title: hasModel(w) ? 'frame the picture of this scan in the 3D view' : 'there is nothing in 3D yet' }],
 });
 // The page's help (pagehelp.js): the ? button and key, about what is shown now (both in side by side)
 pageHelp('scan', () => [
@@ -548,6 +562,7 @@ pageHelp('scan', () => [
   ...(isShown('preview') ? [pvMode === 'frames' ? 'scan-frames' : 'scan-3d'] : []),
 ]);
 
+const hasModel = (w) => !!(w.stages?.sfm || w.stages?.vggt || w.faces || w.custom);
 const $ = (id) => document.getElementById(id);
 // The page's tabs and modes, all the one control (modes.js); each remembers its choice as before
 const gTabs = modeControl($('gTabs'), { onSelect: (g) => showG(g) });              // Run / Preview: mg.gtab
@@ -637,6 +652,7 @@ const layerObj = {};                       // name -> Object3D
 let extent = 1, camData = [], camLines = null, selCam = -1;
 const FILM = { i: -1, timer: 0 };  // the keyframe player (see renderFilm): the selected frame, play's timer
 
+const TH = { open: false, scan: null };  // choosing the thumbnail (see "thumbnail")
 let pending = false;
 function render() {
   if (pending) return;
@@ -647,6 +663,7 @@ function render() {
     nav.clip();  // near / far follow the camera (#22)
     // the clean model is seen without the scan; a detail is marked on the scan as it is, without what floats around it
     const under = shapes.on ? Object.entries(layerObj).filter(([k, o]) => o?.visible && (shapes.alone || shapes.marking && !MESH_LAYERS.includes(k))).map(([, o]) => o) : [];
+    if (TH.open) under.push(...thumbLeftOut());
     under.forEach((o) => { o.visible = false; });
     renderer.render(scene3, camera);
     under.forEach((o) => { o.visible = true; });
@@ -658,6 +675,7 @@ controls.addEventListener('change', render);
 new ResizeObserver(() => {
   const w = view.clientWidth, h = view.clientHeight;
   renderer.setSize(w, h, false); proj.resize(w / Math.max(h, 1)); render();
+  if (TH.open) thumbPlace();
   if (w && reloadScene.fitted?.again) { reloadScene.fitted.again = false; fitView(); }
 }).observe(view);
 const fmt = (n) => n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n);
@@ -786,6 +804,7 @@ function cameraAt(e) {
   return best;
 }
 function tapModel(e) {  // on a phone (phoneviews.js): the floor being chosen, or a camera, which opens its photo
+  if (TH.open) return;
   if (OR.picking) return floorAt(e);
   if (SZ.open) return sizePick(e);
   if (shapes.on) return shapes.tap(e);
@@ -1277,7 +1296,7 @@ function sideShown(on) {
 }
 function orientHome() {  // the panel's place outside the assistant: the Preview's side column
   if (placed) return;
-  if (orientOpen) { sizeClose(); shapes.close(); }
+  if (orientOpen) { sizeClose(); shapes.close(); thumbClose(); }
   const panel = $('orientPanel');
   $('orientHome').appendChild(panel);
   panel.hidden = !(orientOpen || OR.dirty); sideShown(!panel.hidden);
@@ -1285,7 +1304,7 @@ function orientHome() {  // the panel's place outside the assistant: the Preview
   orientUi();
 }
 function mountPlace(viewSlot, toolSlot) {
-  sizeClose(); shapes.close();
+  sizeClose(); shapes.close(); thumbClose();
   const moved = !isShown('preview');  // side by side: the Preview already shows the model
   if (moved) viewSlot.appendChild(view); else viewSlot.innerHTML = '<div class="hint">the model is in the Preview, on the right</div>';
   toolSlot.appendChild($('orientPanel')); $('orientPanel').hidden = false;
@@ -1428,7 +1447,7 @@ function sideFree(then) {  // the side column for another panel, unless a turned
     return false;
   }
   if (orientOpen) { orientOpen = false; orientHome(); }
-  filmPause();
+  filmPause(); thumbClose();
   return true;
 }
 function sizeOpen() {
@@ -1480,6 +1499,74 @@ $('szLen').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stop
 function sizeEsc() {  // one step back: the points picked since, then the panel
   if (SZ.pts.length && !pairSaved()) { sizeSaved(); $('szMsg').textContent = ''; sizeUi(); } else sizeClose();
 }
+
+// ---------------------------------------------------------------- thumbnail
+// The scan's picture, framed by hand: the 3D view stays live under a 4:3 frame, and what is inside it when
+// you press the button is the thumbnail. The server keeps it apart from the automatic one (capturePreview),
+// which goes on following the results and comes back with Automatic.
+const TH_W = 640, TH_H = 480;
+function thumbLeftOut() {  // the picture is the model alone; the points only where there is nothing else
+  const more = ['dense', ...MESH_LAYERS].some((k) => layerObj[k]?.visible);
+  return [layerObj.cameras, more && layerObj.sparse, grid].filter((o) => o?.visible);
+}
+function thumbPlace() {  // the biggest frame that fits, in the middle, where the zoom goes; clear of the Layers box if there is room
+  const W = view.clientWidth, H = view.clientHeight, box = $('layers').offsetWidth + 20, side = W - 2 * box > 320 ? box : 12;
+  const w = Math.max(80, Math.min(W - 2 * side, (H - 2 * (phone.on ? 72 : 48)) * TH_W / TH_H)), h = w * TH_H / TH_W;
+  Object.assign(TH, { x: (W - w) / 2, y: (H - h) / 2, w, h });
+  Object.assign($('thFrame').style, { left: TH.x + 'px', top: TH.y + 'px', width: w + 'px', height: h + 'px' });
+}
+async function thumbChoose(name) {
+  if (name !== current) await select(name);
+  if (current !== name) return;
+  showG('preview'); showPv('3d');
+  thumbOpen();
+}
+function thumbOpen() {
+  if (TH.open || !wsState || !sideFree('choose the thumbnail')) return;
+  sizeClose(); shapes.close();
+  TH.open = true; TH.scan = current;
+  view.classList.add('framing'); $('pv3d').classList.add('framing');
+  $('thFrame').hidden = $('thBar').hidden = false; $('thSave').disabled = false;
+  $('thAuto').hidden = !scans.find((w) => w.name === current)?.preview_own;
+  $('thSay').textContent = phone.on ? 'Turn, move and zoom until it looks right' : 'Turn, pan and zoom the model until the frame shows what you want';
+  thumbPlace(); render();
+}
+function thumbClose() {
+  if (!TH.open) return;
+  TH.open = false;
+  view.classList.remove('framing'); $('pv3d').classList.remove('framing');
+  $('thFrame').hidden = $('thBar').hidden = true; $('thSay').textContent = '';
+  render();
+}
+function thumbShot() {  // the frame's part of the view, drawn again at twice the picture's size
+  const W = view.clientWidth, H = view.clientHeight, ratio = renderer.getPixelRatio();
+  const k = Math.min(2 * TH_W / TH.w, 4096 / Math.max(W, H)), out = thumbLeftOut();
+  const cv = Object.assign(document.createElement('canvas'), { width: TH_W, height: TH_H }), g = cv.getContext('2d');
+  renderer.setPixelRatio(1); renderer.setSize(Math.round(W * k), Math.round(H * k), false);
+  nav.clip(); out.forEach((o) => { o.visible = false; });
+  renderer.render(scene3, camera);  // read back in the same task, before the frame is presented
+  out.forEach((o) => { o.visible = true; });
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(renderer.domElement, TH.x * k, TH.y * k, TH.w * k, TH.h * k, 0, 0, TH_W, TH_H);
+  renderer.setPixelRatio(ratio); renderer.setSize(W, H, false); render();
+  return new Promise((ok) => cv.toBlob(ok, 'image/jpeg', 0.88));
+}
+async function thumbSend(path, body) {
+  const name = TH.scan, still = () => TH.open && TH.scan === name;
+  $('thSave').disabled = $('thAuto').disabled = true;
+  try {
+    await api(`/api/workspaces/${name}/${path}`, { method: 'POST', body: await body?.() });
+    await refreshList();
+    if (still()) thumbClose();
+  } catch (e) { if (still()) $('thSay').textContent = 'not saved: ' + e.message; }
+  $('thSave').disabled = $('thAuto').disabled = false;
+}
+$('thSave').addEventListener('click', () => {
+  if (![...MESH_LAYERS, 'dense', 'sparse'].some((k) => layerObj[k]?.visible)) { $('thSay').textContent = 'nothing to take a picture of: show a layer first'; return; }
+  thumbSend('preview?own=1', thumbShot);
+});
+$('thAuto').addEventListener('click', () => thumbSend('preview/automatic'));
+$('thCancel').addEventListener('click', thumbClose);
 
 // ---------------------------------------------------------------- shapes (shapes.js)
 $('shapesBtn').innerHTML = `${icon('cube')}<span>Find shapes</span>`;
@@ -1762,6 +1849,7 @@ addEventListener('keydown', (e) => {
     return;
   }
   if (e.key === 'Escape' && OR.picking) armFloor(false);
+  else if (e.key === 'Escape' && TH.open) thumbClose();
   else if (e.key === 'Escape' && SZ.open) sizeEsc();
   else if (e.key === 'Escape' && shapes.on) shapes.esc();
   else if (e.key.toLowerCase() === 'w') setDisplay(DISPLAYS[(DISPLAYS.indexOf(display) + 1) % DISPLAYS.length]);
@@ -1843,7 +1931,7 @@ async function refreshList() {  // the scans, for the top bar's chooser and the 
 
 async function select(name) {
   filmPause();
-  unmountPlace(); sizeClose(); shapes.close();
+  unmountPlace(); sizeClose(); shapes.close(); thumbClose();
   if (OR.active) orientEnd(null);
   orientOpen = false; orientHome();
   FV.i = 0; FV.loadedFor = FV.statsFor = null; FV.stats = null;
@@ -1867,7 +1955,7 @@ async function select(name) {
 // No scan open, as when the page is opened without one (the phone's list of scans).
 function deselect() {
   if (!current) return;
-  filmPause(); unmountPlace(); sizeClose(); shapes.close();
+  filmPause(); unmountPlace(); sizeClose(); shapes.close(); thumbClose();
   if (OR.active) orientEnd(null);
   orientOpen = false; orientHome();
   current = null; wsState = null; jobSnap = null; lastJobStatus = null; lastStageDone = ''; lastVersion = null; layerDefaultsFor = null;
@@ -2444,7 +2532,7 @@ function layoutG() {
   $('splitLbl').hidden = !canSplit(); $('splitChk').checked = split;
   gTabs.select(gtab); gTabs.all(sp);
   document.querySelectorAll('.gpane').forEach((p) => p.classList.toggle('on', sp || p.dataset.g === gtab));
-  if (isShown('preview')) $('pvPip').hidden = true; else filmPause();
+  if (isShown('preview')) $('pvPip').hidden = true; else { filmPause(); thumbClose(); }
   if (isShown('run')) $('runPip').hidden = true;
   // the place step borrows the 3D view only while the Preview is hidden
   if (curPage() === 'place') { if (isShown('run')) renderRun(); else unmountPlace(); }
@@ -2461,7 +2549,7 @@ let pvMode = '3d';
 try { pvMode = localStorage.getItem('mg.pv') === 'frames' ? 'frames' : '3d'; } catch {}
 function showPv(m) {
   pvMode = m;
-  if (m !== '3d') filmPause();
+  if (m !== '3d') { filmPause(); thumbClose(); }
   try { localStorage.setItem('mg.pv', m); } catch {}
   $('pv3d').hidden = m !== '3d'; $('pvFrames').hidden = m !== 'frames';
   pvTabs.select(m);

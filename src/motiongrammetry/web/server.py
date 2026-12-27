@@ -90,7 +90,8 @@ Preview data is served in the raw SfM frame together with one 4x4 "scene" transf
   GET  /about                               third-party software and licenses (credits.py)
   GET  /api/about[/license?kind=&id=|/notices.txt]   their list, one license text, all notices
   GET  /help                                the how-to page (static/help.html, images in static/help/)
-  POST /api/workspaces/<ws>/preview         JPEG snapshot taken by the viewer
+  POST /api/workspaces/<ws>/preview         JPEG snapshot taken by the viewer (?own=1: the one you framed, shown instead)
+  POST /api/workspaces/<ws>/preview/automatic  forget the one you framed: back to the viewer's own snapshot
   POST /api/workspaces/<ws>/edit/op?kind=cap|plane|remesh|sanitize  mesh edit (see meshops.run), returns the mesh
   POST /api/workspaces/<ws>/edit/op?kind=inspect  the editor's mesh -> what is wrong with it, and how long
                                             each Sanitize mesh fix would take (meshfix.inspect / estimates)
@@ -141,7 +142,7 @@ NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 # What a duplicate copies per stage. Frames and masks always; the reconstruction on request.
 STAGE_DIRS = {"frames": ["frames"], "mask": ["masks"], "sfm": ["colmap", "dense"], "mvs": ["mvs"], "vggt": ["vggt"]}
 LAYOUT_PREVIOUS = ".layout-previous"  # in mesh/custom/: the texture layout the last rebuild replaced
-UI_FILES = {"meta.json", "last_run.log", "preview.jpg", "cache", "exports", "layout-preview", CAPTURE, PART, RECORD, JOINING}  # .ui/'s own names
+UI_FILES = {"meta.json", "last_run.log", "preview.jpg", "thumbnail.jpg", "cache", "exports", "layout-preview", CAPTURE, PART, RECORD, JOINING}  # .ui/'s own names
 
 # Progress patterns found in stage output (mg logging, COLMAP glog, OpenMVS).
 PROGRESS = [
@@ -599,11 +600,13 @@ class App:
         """What the scan picker shows: preview, size of the result, last activity."""
         m = ws.load_manifest()
         frames = m.get("frames", {}).get("keyframes")
-        pv = ws.root / ".ui" / "preview.jpg"
+        own_pv = ws.root / ".ui" / "thumbnail.jpg"
+        pv = own_pv if own_pv.exists() else ws.root / ".ui" / "preview.jpg"
         hist = ws.history()
         own = self.own_videos(ws)
         return {
             "preview": pv.stat().st_mtime if pv.exists() else (0 if ws.frames.is_dir() and any(ws.frames.glob("*.jpg")) else None),
+            "preview_own": own_pv.exists(),  # framed by you
             "frames": frames,
             "faces": m.get("clean", {}).get("faces_out"),
             "textured": (ws.mesh / "textured.ply").exists(),
@@ -1635,6 +1638,8 @@ class App:
         return {"deleted": gone}
 
     # ---- scan previews: a small snapshot of the 3D view, taken when a run produces a result -----
+    # .ui/preview.jpg is the viewer's own and follows the results; .ui/thumbnail.jpg is the one framed by
+    # hand, which is shown instead and stays until it is changed or removed.
     PREVIEW_SOURCES = ["mesh/textured.ply", "mesh/mesh_clean.ply", "mesh/custom/textured.ply",
                        "mesh/custom/mesh_clean.ply", "mvs/scene_mesh.ply", "vggt/tsdf_mesh.ply"]
 
@@ -1646,22 +1651,26 @@ class App:
         return not p.exists() or p.stat().st_mtime < max(r.stat().st_mtime for r in results)
 
     def preview(self, ws: Workspace) -> Path:
-        p = ws.root / ".ui" / "preview.jpg"
-        if p.exists():
-            return p
+        for name in ("thumbnail.jpg", "preview.jpg"):
+            if (p := ws.root / ".ui" / name).exists():
+                return p
         frames = ws.frame_paths()
         if not frames:
             raise FileNotFoundError("preview")
         return self.thumb(ws, "frames", frames[len(frames) // 2].name)
 
-    def save_preview(self, ws: Workspace, data: bytes) -> dict:
+    def save_preview(self, ws: Workspace, data: bytes, own: bool = False) -> dict:
         if not data.startswith(b"\xff\xd8") or len(data) > 2_000_000:
             raise ValueError("preview must be a JPEG under 2 MB")
-        p = ws.root / ".ui" / "preview.jpg"
+        p = ws.root / ".ui" / ("thumbnail.jpg" if own else "preview.jpg")
         p.parent.mkdir(exist_ok=True)
         tmp = p.with_suffix(".tmp")
         tmp.write_bytes(data)
         tmp.replace(p)
+        return {"ok": True}
+
+    def automatic_preview(self, ws: Workspace) -> dict:
+        (ws.root / ".ui" / "thumbnail.jpg").unlink(missing_ok=True)
         return {"ok": True}
 
     def thumb(self, ws: Workspace, kind: str, name: str) -> Path:
@@ -2052,12 +2061,14 @@ def make_handler(app: App, allow_hosts=()):
                 return self._json(app.remove_video(app.ws(parts[2]), self._body().get("video", "")))
             if len(parts) == 5 and parts[:2] == ["api", "workspaces"] and parts[3:] == ["video", "take-out"]:
                 return self._json(app.videos.take_out(app.ws(parts[2]), self._body().get("number")))
+            if len(parts) == 5 and parts[:2] == ["api", "workspaces"] and parts[3:] == ["preview", "automatic"]:
+                return self._json(app.automatic_preview(app.ws(parts[2])))
             if len(parts) == 4 and parts[:2] == ["api", "workspaces"]:
                 ws = app.ws(parts[2])
                 if parts[3] == "upload":
                     return self._json(app.uploads.begin(ws, self._body()))
                 if parts[3] == "preview":
-                    return self._json(app.save_preview(ws, self._raw()))
+                    return self._json(app.save_preview(ws, self._raw(), own=q.get("own") == ["1"]))
                 if parts[3] == "export":
                     return self._json(exports.export(ws, self._body()))
                 if parts[3] == "orientation":

@@ -323,6 +323,8 @@ pre.log { font-size: 12px; }
   padding: 10px calc(12px + var(--mp-r)) 12px calc(12px + var(--mp-l)); pointer-events: none; }
 .mp-panel > *, .mp-dock > * { pointer-events: auto; }
 .pv3d.side .mp-panel, .pv3d.side #mpCams { display: none; }
+.pv3d.framing .mp-panel, .pv3d.framing #mpCams, .pv3d.framing .mp-hint, .view.framing .vcube { display: none; }  /* choosing the thumbnail */
+.th-bar { bottom: 12px; } .th-bar .btn { min-height: 48px; padding: 0 16px; font-size: 15px; } .th-say { top: 14px; width: calc(100% - 24px); font-size: 15px; }
 .mp-dock { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: none; pointer-events: none !important; }
 .mp-dock .seg { flex: 1; min-width: 0; display: flex; box-sizing: border-box; min-height: 48px; padding: 4px; border: 0; border-radius: 24px; background: rgba(31,37,48,.92); }
 .mp-dock .seg button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 44px; min-height: 44px; margin: -2px 0; padding: 0 4px; border-radius: 22px; font-size: 14px; }
