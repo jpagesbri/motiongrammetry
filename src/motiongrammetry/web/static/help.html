@@ -372,7 +372,17 @@ says so instead of listing any. Small holes, rounded edges and threads are lost 
 <p><b>Tidy the shapes up first</b> makes shapes exactly parallel, square, equal or on one axis, or joins two pieces of one cylinder, but only where the scan's roughness leaves it open. The list under it says what was changed,
 by how much and what was measured, and which near misses were left alone. Untick it to build with every shape as measured.</p>
 <p>An end or a side the scan never saw, such as the one the object stood on, is put where the scan stops, and the part says so: check that length. Without a <a href="#size">real size</a> the STL
-comes out with the object 100 mm big. When the mesh or the shapes change, the model is out of date: build it again. The measurements of the parts the app found can't be typed in yet.</p>
+comes out with the object 100 mm big. When the mesh or the shapes change, the model is out of date: build it again.</p>
+<h3 id="shape-sizes">Type the real sizes you know</h3>
+<p>A scan's sizes have an error. When you know a part's real size, from a caliper for example, give it to the model.</p>
+<ol>
+  <li>In the <b>Model</b> tab, choose the part and press <b>Change sizes…</b>.</li>
+  <li>Type the sizes you know, in mm when the scan has its <a href="#size">real size</a>, and leave the others empty: they stay as measured. The measured size is always shown under yours, and <b>put it back</b> returns to it.</li>
+  <li>Look at the new part, drawn see-through. When a length changes, one end stays where it is: a <b>white ring</b> marks it. It is the end that rests on another part, when there is one. <b>Keep the other end</b> changes that. Parts and details that sit on the end that moves go along with it.</li>
+  <li><b>Keep these sizes</b>, then <b>Build again</b>. The list says <b>typed</b> beside each. <b>As measured</b> takes them all back.</li>
+</ol>
+<p>If a part would come loose from the rest, the app says so before you build. <b>How near the scan it is</b> is measured to the model with your sizes: a wrong one shows there.</p>
+<p>Your sizes are kept with the scan. After another search, or when the mesh changes, they are used only if the same part is found in the same place, and the list asks you to check it. If not, they are listed as not used, with the reason.</p>
 <h3 id="shape-detail">Add a detail that matters</h3>
 <p>A corner, a slot or a button that the shapes left out can go into the model as a clean shape of its own.</p>
 <ol>
@@ -383,6 +393,8 @@ comes out with the object 100 mm big. When the mesh or the shapes change, the mo
     <b>Line it up with the model</b> makes it parallel or square to the rest. It is ticked when the scan leaves that open; tick it yourself when you know the detail is straight.</li>
   <li><b>Add to the model</b>, then <b>Build again</b>. It is in the list of parts, marked <b>yours</b>. Choose it there to change or remove it.</li>
 </ol>
+<p id="shape-hand"><b>When the scan is too weak to show it</b>, as with a small screw hole, mark where it is and press <b>Type all its sizes…</b>. Choose round, rectangular or slot and type every size. The app builds exactly that, where you marked it, and labels it <b>typed, not measured from the scan</b>.
+Whether it goes in or stands out still comes from the scan when it shows it. Only where it shows no clear dent or bump are you asked.</p>
 <p>If <b>no clean shape fits</b>, mark a simpler part of the area or leave it out. If the detail is <b>barely bigger than the scan's roughness</b>, the scan can't tell its size: type the real one. Small, dark or shiny recesses are often only a shallow dent in a scan, whatever their real depth.</p>
 <p>Details are kept with the scan. They stay when you find the shapes again. When the mesh changes, each is looked for where it was: if it is there, it is used and the list asks you to check it; if not, it stays in the list, out of the model, until you mark it again or remove it.</p>
 <h3 id="frames">Preview: frames and masks</h3>

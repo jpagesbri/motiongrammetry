@@ -10,6 +10,13 @@ the image with that version, and the About page and `mg --version` show it.
 
 ## Unreleased
 
+- **Type the real sizes of the parts in the clean model** (#88). In the **Model** tab, choose a part and press **Change sizes…**: diameter and length of a cylinder, diameter of a sphere, the three sizes of a
+  block. Empty means as measured, the measured size stays beside yours, and one tap puts it back. The new part is drawn see-through before you build. When a length changes, the end that rests on another part
+  stays, marked with a white ring, and you can keep the other one instead. What touches the end that moves goes along with it, and the app warns before you build when a part would come loose. Your sizes stay with the scan: after another search or a changed mesh they are used only
+  for the same part in the same place, else listed with the reason.
+- **Add a detail the scan is too weak to show** (#88), such as a small screw hole: mark where it is, press **Type all its sizes…** and give the sizes of a round, rectangular or slotted hole or bump. It is labelled as typed, not
+  measured from the scan. Whether it goes in or stands out comes from the scan when it shows it; only where it doesn't, the app asks you.
+- **Find shapes: the main button stays in reach** on a phone and in a long panel, and adding a detail on a phone is two short pages, **Where** and **What**.
 - **Add the details that matter to the clean model** (#88). In the **Model** tab, take an area that is left over or not in the model, or mark your own on the scan with a brush
   (**Add a detail…**), and say what it is: a flat rectangle, a flat circle, part of a cylinder or part of a sphere. The app proposes the best match and says why the others don't fit. It makes a clean
   block, pocket, peg, hole, cylinder or sphere of it, lined up with the model where the scan allows it, and shows it on your scan before you add it. Whether it adds or cuts comes from the scan.

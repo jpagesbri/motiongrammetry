@@ -177,7 +177,7 @@ Open http://127.0.0.1:8765. Click **SCAN** at the top right, choose **New scanâ€
 
 When it's done, the **Preview** tab shows the model and the keyframes and masks, and **Exportâ€¦**
 lets you pick what to take out and in which format. Give the scan its real size there from one length you
-know, and **Find shapes** measures the flat faces, cylinders and spheres of a man-made object and builds a clean, closed model from them, to which you can add the details that matter. **Edit** opens the editor (Sculpt and Paint).
+know, and **Find shapes** measures the flat faces, cylinders and spheres of a man-made object and builds a clean, closed model from them, to which you can add the details that matter and give the real sizes you know. **Edit** opens the editor (Sculpt and Paint).
 
 **Help** in the app is the full how-to: how to film, every screen and option, a worked example from
 video to print with screenshots, and what to do when something goes wrong.
