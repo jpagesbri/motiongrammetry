@@ -393,6 +393,9 @@ mg ui --allow-host my-pc.example.ts.net   # also opened as that name (repeatable
   - The **Model** tab builds a closed solid from them ([how](pipeline.md#a-model-made-of-the-shapes)). `POST /shapes/build` (`{"tidy": true, "parts": {"p1": "in"|"out"}}`) runs `mg shapes --build` the same way as a search.
     The choices are the last model's while it is current, else the proposal. `GET /shapes/solid` is the model with a part per face, drawn instead of the scan; `GET /shapes/deviation` is the scan's mesh with a distance per face.
   - The model is outdated when the mesh changes or another search gives other shapes: still listed, not drawn, not exported. The leftovers stay in the **Shapes** tab whether or not there is a model.
+  - **Details** the user adds (`shapedetail.js`; [how](pipeline.md#details-the-user-adds)): from a listed area, or with a brush on the scan. While marking, the left button and one finger mark on the model and turn beside it; two fingers, the wheel and the other buttons
+    move the view as always, and a second finger takes back the stroke it interrupts. After each stroke `POST /shapes/detail/try` answers with every kind's match or the reason it is none, and the part, drawn as just what it adds to the model or takes away.
+    `POST /shapes/detail` keeps it, `/shapes/detail/remove` takes it out, and `/shapes/details` works all of them out with the parts ticked now. The server keeps the last scan in memory for this, so an answer takes a fraction of a second.
 - **3D preview** (three.js): camera frusta, sparse points, dense cloud, raw / clean / textured
   mesh, all in one Y-up frame. The **Layers** box (top left, one fixed width whatever is open or
   ticked: long lines wrap inside it) holds, under the layer rows, a

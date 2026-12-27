@@ -10,6 +10,13 @@ the image with that version, and the About page and `mg --version` show it.
 
 ## Unreleased
 
+- **Add the details that matter to the clean model** (#88). In the **Model** tab, take an area that is left over or not in the model, or mark your own on the scan with a brush
+  (**Add a detail…**), and say what it is: a flat rectangle, a flat circle, part of a cylinder or part of a sphere. The app proposes the best match and says why the others don't fit. It makes a clean
+  block, pocket, peg, hole, cylinder or sphere of it, lined up with the model where the scan allows it, and shows it on your scan before you add it. Whether it adds or cuts comes from the scan.
+  Sizes are as measured, with their ±, or as you type them. When no clean shape fits, or a detail is barely bigger than the scan's roughness, it says so. Details are listed with the
+  other parts as **yours**, can be left out, changed and removed, and stay with the scan when you build again, find the shapes again or the mesh changes.
+- **Find shapes: no more blocks made of the flat strips of a round body** (#88), as a strict search could propose, every block's size is shown, and a ring found as two halves that lean apart is no longer
+  left tilted when the scan can't tell. Models built before this have to be built again, and shapes found again.
 - **Build a clean model from the shapes** (#88, second part). **Find shapes** has a second tab, **Model**. It proposes which cylinders, spheres
   and blocks make the object and whether each is added or subtracted; what is uncertain is proposed as left out, with the reason, and you can take each part in
   or out (whether it adds or cuts comes from the scan). The part you choose is previewed see-through on the model, with all of it in view. **Build the model** makes one closed solid of them, says how far the scan is from it, colours the scan by that distance and lists the areas that are not in

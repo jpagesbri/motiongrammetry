@@ -366,13 +366,25 @@ says so instead of listing any. Small holes, rounded edges and threads are lost 
     Choose a part, in it or not, and the view moves to show all of it, see-through and in the colour of its drawing in the list (dashed: it cuts).</li>
   <li>Press <b>Build the model</b>. It is then shown instead of the scan.</li>
   <li><b>Scan against it</b> shows your scan coloured by its distance from the model: <b>red</b> is outside it, <b>blue</b> inside, pale is on it. Click a place to read its distance.</li>
-  <li>Look through <b>Not in the model</b>: the areas of the scan that are further off, with the photos that show them. They may be real parts that no simple shape explains, damage, or noise.</li>
+  <li>Look through <b>Not in the model</b>: the areas of the scan that are further off, with the photos that show them. They may be real parts that no simple shape explains, damage, or noise. <a href="#shape-detail">Add</a> those that matter.</li>
   <li><b>Download STL</b>, or take it out later with <a href="#export">Export…</a> as <b>Model made of shapes</b>.</li>
 </ol>
 <p><b>Tidy the shapes up first</b> makes shapes exactly parallel, square, equal or on one axis, or joins two pieces of one cylinder, but only where the scan's roughness leaves it open. The list under it says what was changed,
 by how much and what was measured, and which near misses were left alone. Untick it to build with every shape as measured.</p>
 <p>An end or a side the scan never saw, such as the one the object stood on, is put where the scan stops, and the part says so: check that length. Without a <a href="#size">real size</a> the STL
-comes out with the object 100 mm big. When the mesh or the shapes change, the model is out of date: build it again. Measurements can't be typed in yet.</p>
+comes out with the object 100 mm big. When the mesh or the shapes change, the model is out of date: build it again. The measurements of the parts the app found can't be typed in yet.</p>
+<h3 id="shape-detail">Add a detail that matters</h3>
+<p>A corner, a slot or a button that the shapes left out can go into the model as a clean shape of its own.</p>
+<ol>
+  <li><b>Show where it is.</b> Choose an area under <b>Left over</b> or <b>Not in the model</b> and press <b>Add it to the model…</b>, or press <b>Add a detail…</b> under the parts and brush over it on the scan. Mark one face or bump at a time.
+    <b>Mark</b> and <b>Erase</b> correct it, <b>Fill to its edges</b> takes in the rest of it. A drag beside the model turns the view, and so does <b>Turn the view</b>; on a phone, two fingers move it.</li>
+  <li><b>Say what it is.</b> Flat and rectangular, flat and round, part of a cylinder, or part of a sphere. The best match is chosen already; the percentage is how much of the area the clean shape explains. One that doesn't fit says why.</li>
+  <li><b>Check it.</b> It is drawn see-through on your scan. <b>Adds</b> or <b>Cuts</b> is what the scan shows: whether the area stands out of the model or goes into it. Leave a size empty to use the measured one, or type what a caliper says. A cut deeper than the wall makes a hole right through.
+    <b>Line it up with the model</b> makes it parallel or square to the rest. It is ticked when the scan leaves that open; tick it yourself when you know the detail is straight.</li>
+  <li><b>Add to the model</b>, then <b>Build again</b>. It is in the list of parts, marked <b>yours</b>. Choose it there to change or remove it.</li>
+</ol>
+<p>If <b>no clean shape fits</b>, mark a simpler part of the area or leave it out. If the detail is <b>barely bigger than the scan's roughness</b>, the scan can't tell its size: type the real one. Small, dark or shiny recesses are often only a shallow dent in a scan, whatever their real depth.</p>
+<p>Details are kept with the scan. They stay when you find the shapes again. When the mesh changes, each is looked for where it was: if it is there, it is used and the list asks you to check it; if not, it stays in the list, out of the model, until you mark it again or remove it.</p>
 <h3 id="frames">Preview: frames and masks</h3>
 <figure><img src="/help/frames.jpg" alt="The frame viewer" loading="lazy">
   <figcaption>A keyframe with its mask: the background veiled, the subject tinted. The bar at the bottom is the subject's

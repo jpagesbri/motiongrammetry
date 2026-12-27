@@ -51,7 +51,7 @@ export const VIEWS = {
     'The view cube (bottom left): click a face to look straight at it. <b>Persp / Ortho</b> (<kbd>5</kbd>) switches the projection.',
     'The orientation button (at the right of the spheres) sets which way is up and where the origin is; every export uses it.',
     'The size line (above View options) opens <b>Real size</b>: click two points whose distance you know and type it. Sizes and exports are then real, and two clicks there measure.',
-    '<b>Find shapes</b> (under the size line) finds the flat faces, cylinders and spheres of a man-made object and measures them, and shows what no shape explains in the photos. Its <b>Model</b> tab builds a clean, closed model from them.',
+    '<b>Find shapes</b> (under the size line) finds the flat faces, cylinders and spheres of a man-made object and measures them, and shows what no shape explains in the photos. Its <b>Model</b> tab builds a clean, closed model from them, and <b>Add a detail…</b> there adds what they left out.',
   ] },
   'scan-frames': { page: 'scan', label: 'Preview · Frames & masks', more: '#frames', items: [
     '<b>Photo</b>, <b>Overlay</b>, <b>Compare</b>, <b>Side by side</b>, <b>Mask</b>: how the keyframe and its mask are shown.',
@@ -104,7 +104,7 @@ const PHONE = {
     'The row at the bottom chooses what you see: the model in colour or plain, the raw mesh, or the points. A clock marks what is out of date. The button beside it has the look and which way is up.',
     'The camera button shows where you filmed from, with a small camera for each photo: tap one to open its photo.',
     '<b>Which way is up</b>, in the same place, sets how the model stands. <b>View options</b> marks its holes, or sizes the points.',
-    '<b>Find shapes</b>, there too, measures the flat faces, cylinders and spheres of a man-made object. Tap one on the model or in the list. Its <b>Model</b> tab builds a clean model from them.',
+    '<b>Find shapes</b>, there too, measures the flat faces, cylinders and spheres of a man-made object. Tap one on the model or in the list. Its <b>Model</b> tab builds a clean model from them, and <b>Add a detail…</b> there adds what they left out: mark it with one finger.',
     '<b>Persp / Ortho</b>: how depth is drawn. In Ortho, sizes and parallel lines stay true.',
   ] },
   'scan-frames': { label: 'Photos', items: [
