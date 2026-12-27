@@ -11,7 +11,7 @@ The user marks an area and may choose what it is (``KINDS``); everything else is
 
 ``KINDS`` are tried and the one that explains the area best is suggested. One that does not explain it gives no part, with the reason: none is
 made up. Where the scan is too weak for that, the user can say what is there and type all of its sizes (``by_hand``): only its place, its direction and,
-when the scan shows it at all, whether it adds or cuts are then read from the scan.
+when the scan clearly shows it, whether it adds or cuts are then read from the scan.
 
 The measuring is always against the model as measured. When sizes of its parts were typed (shapeedit.py), the detail is put on that other model
 (``onto``), moved as far as the surface it is on. The result is a part like those of a search (shapesolid.py), with ``origin`` "user", so all that is done with the model includes it.
@@ -38,7 +38,6 @@ CLEAR = 4.0       # x the scan's roughness: a detail lower or narrower (x 3) tha
 WORTH = {"rectangle": 1.0, "circle": 1.0, "cylinder": 0.98, "sphere": 0.95}  # as shapefit.WORTH: curved ones match more by chance
 SHARED = 0.65     # what a flat face's outline and the clean one share, of all they cover
 MIN_FACES = 12
-SHOWN = 3.0       # x what the scan does at other places around it: then a marked area goes in or out, however little
 SPLIT = np.array([[i + 1 / 3, j + 1 / 3, 10 / 3 - i - j] for i in range(4) for j in range(4 - i)]
                  + [[i + 2 / 3, j + 2 / 3, 8 / 3 - i - j] for i in range(3) for j in range(3 - i)]) / 4  # the middles of the 16 parts of a face
 
@@ -640,43 +639,19 @@ def suggest(a: Area, scan) -> tuple[list[dict], dict]:
 
 # ---- one the scan is too weak to show -----------------------------------------------------------------------------------------
 def side(base: Base, i: np.ndarray) -> int:
-    """Whether the scan goes out (1) or in (-1) at the marked faces, or shows neither (0). A dent far too soft to measure still tells the
-    side: what counts is how far its middle is in or out of a ring around it, against the same at other places nearby."""
-    s = base.s
+    """Whether the scan clearly goes out (1) or in (-1) at the marked faces, or not (0). Anything fainter is no clue: over the soft dents that small
+    holes leave, how far the scan is in or out against the places around it is as often the wrong way."""
     try:
         a = Area(base, i)
-        if a.high > CLEAR * a.rough:
-            return a.sign
     except NoFit:
-        pass
-    X, w = s.FX[i], s.FA[i]
-    c = np.average(X, axis=0, weights=w)
-    r = float(np.sqrt(np.average(((X - c) ** 2).sum(1), weights=w))) * 1.42 + s.h  # of a round area
-    way = _unit(w @ base.way(X))
-    near = np.flatnonzero((np.linalg.norm(s.FX - c, axis=1) < 7 * r) & (s.FN @ way > 0.3))
-    P, A, d = s.FX[near], s.FA[near], np.clip(base.d[near], -4 * ABSORB * base.tol, 4 * ABSORB * base.tol)
-
-    def stands(at) -> float:
-        """How far the scan is out at a place, against a ring around it."""
-        x = np.linalg.norm(P - at, axis=1) / r
-        inner, ring = A * np.exp(-1.5 * x ** 2) * (x < 1.3), A * ((x > 1.4) & (x < 2.3))
-        if ring.sum() * s.area < 0.5 * np.pi * r * r * (2.3 ** 2 - 1.4 ** 2):
-            return np.nan  # by the edge of a face there is no all around
-        return float(np.average(d, weights=inner) - np.average(d, weights=ring))
-
-    u, v = _frame(way)
-    around = [base.foot(c + r * k * (np.cos(t) * u + np.sin(t) * v))[0] for k, m in ((3.0, 8), (4.6, 12)) for t in np.arange(m) * 2 * np.pi / m]
-    off, others = stands(c), np.array([stands(x) for x in around])
-    others = others[np.isfinite(others)]
-    if not np.isfinite(off) or len(others) < 5:
         return 0
-    return 0 if abs(off) < SHOWN * max(sl.FLOOR, float(np.sqrt(np.mean(np.sort(others ** 2)[: int(np.ceil(0.85 * len(others)))])))) else int(np.sign(off))
+    return a.sign if a.high > CLEAR * a.rough else 0
 
 
 def by_hand(base: Base, i: np.ndarray, kind: str, typed: dict, said: int = 0, line=None, onto=None) -> dict:
     """What the user says is at the marked faces, at exactly the sizes typed: a round hole or peg, a rectangular pocket or block, or a slot with round
     ends. Its middle is the area's (of what goes in or out there, when the scan shows it), its direction the model's own surface there, and the way
-    it lies the area's own or the model's. ``said``: 1 adds, -1 cuts, for where the scan shows neither. Without all its sizes, or a side, there is no
+    it lies the area's own or the model's. ``said``: 1 adds, -1 cuts, for where the scan doesn't clearly show it. Without all its sizes, or a side, there is no
     part yet: ``need`` says what is missing."""
     s = base.s
     if len(i) < MIN_FACES:

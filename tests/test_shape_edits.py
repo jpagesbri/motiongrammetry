@@ -301,6 +301,18 @@ def test_where_the_scan_shows_neither_the_user_says_which_and_all_sizes_are_need
     assert now.genus() == 1 and near(base.body.volume() - now.volume(), 8 * 5 * 20 / size**3, 1e-3)
 
 
+def test_a_side_the_scan_does_not_clearly_show_is_asked_for_and_never_guessed(monkeypatch):
+    """A screw hole of the pump was taken for a bump, as the scan is a little out around it, with no way to say otherwise (#97)."""
+    base, i, _ = soft("rod", -0.9)
+    assert shapedetail.side(base, i) == 1
+    monkeypatch.setattr(shapedetail, "CLEAR", 50.0)  # the same place on a scan too rough to tell
+    assert shapedetail.side(base, i) == 0
+    typed = {"diameter": 4 / base.s.size, "height": 5 / base.s.size}
+    got = shapedetail.by_hand(base, i, "circle", typed)
+    assert not got["shown"] and got["part"] is None
+    assert shapedetail.by_hand(base, i, "circle", typed, -1)["part"]["op"] == "subtract"
+
+
 def test_a_mark_over_an_edge_has_no_direction():
     base, _, _ = soft("plate", 0.0)
     P = base.s.FX * base.s.size + base.s.centre

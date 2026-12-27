@@ -172,8 +172,8 @@ Another search leaves them. On another mesh of the same cameras (cleaned again, 
 On the made-up solids of the tests (noise 0.15% and 0.3%) the right kind is suggested and sizes come out within 0.5 on an object 100 across; a bar on a plate comes out 4% short, as its ends are rounded off.
 
 **By hand** (`shapedetail.by_hand`), for what the scan is too weak to show. All sizes are typed and nothing is fitted: a round, rectangular or slotted (round ends) hole or bump of exactly those sizes, labelled as typed.
-Its place is the middle of the marked area on the model's surface, its direction the surface's there; a longer side follows the mark, or the model's own directions. Its side is the scan's whenever it shows one: the middle of the
-area is compared with a ring around it, and with the same comparison at other places nearby, and has to stand out 3 × as much as they do. Only when it doesn't, the user says hole or bump.
+Its place is the middle of the marked area on the model's surface, its direction the surface's there; a longer side follows the mark, or the model's own directions. Its side is the scan's when it
+shows it clearly: the marked area is higher or deeper than 4 × the roughness beside it. Otherwise the user says hole or bump. A fainter clue was tried and dropped: over one of the pump's screw holes it said *bump* for 9 marks in 45, and never *hole*.
 
 ### Real sizes for the parts the app found
 
