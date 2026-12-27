@@ -45,7 +45,7 @@ Preview data is served in the raw SfM frame together with one 4x4 "scene" transf
   GET  /api/workspaces/<ws>/shapes          the shapes last found, whether they still apply, the real size, and the search:
                                             {"status": running|done|failed|cancelled, "progress", "step", "error"} or null (.../shapes/job: only this)
   GET  /api/workspaces/<ws>/shapes/surface  their mesh with a label per face (shapes.surface)
-  POST /api/workspaces/<ws>/shapes/build    {"tidy": bool, "parts": {id: add|subtract|out}} -> build the clean model from them
+  POST /api/workspaces/<ws>/shapes/build    {"tidy": bool, "parts": {id: in|out}} -> build the clean model from them
                                             (shapemodel.py), in a process of its own; same job, same cancel
   GET  /api/workspaces/<ws>/shapes/solid    that model's mesh with the part each face comes from; .../shapes/deviation: the scan's
                                             mesh with each face's distance from it
@@ -1205,17 +1205,17 @@ class App:
     def build_model(self, ws: Workspace, body: dict) -> dict:
         """Start building the clean model from the shapes last found, with the page's choices over what is proposed."""
         if not isinstance(body, dict) or not isinstance(body.get("parts", {}), dict) or not isinstance(body.get("tidy", True), bool):
-            raise ValueError("expected {\"tidy\": true or false, \"parts\": {part: what it does}}")
+            raise ValueError("expected {\"tidy\": true or false, \"parts\": {part: \"in\" or \"out\"}}")
         found = shapes.load(ws)
         if found is None:
             raise FileNotFoundError("shapes (find them first)")
         why = shapes.outdated(ws, found)
         if why:
             raise ValueError(f"the shapes are out of date: {why}")
-        tidy, ops = body.get("tidy", True), body.get("parts", {})
-        if not any(p["use"] and p["op"] == "add" for p in shapemodel.choose(found, tidy, ops)["parts"]):
+        tidy, use = body.get("tidy", True), body.get("parts", {})
+        if not any(p["use"] and p["op"] == "add" for p in shapemodel.choose(found, tidy, use)["parts"]):
             raise ValueError("nothing is added: choose at least one part to add")
-        args = ["--build", *([] if tidy else ["--as-measured"]), *(x for k, op in ops.items() for x in ("--part", f"{k}={op}"))]
+        args = ["--build", *([] if tidy else ["--as-measured"]), *(y for k, x in use.items() for y in ("--part", f"{k}={x}"))]
         return self._shape_job(ws, "build", args)
 
     def _shape_job(self, ws: Workspace, what: str, args: list[str]) -> dict:

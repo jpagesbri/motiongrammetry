@@ -190,10 +190,12 @@ def test_a_model_is_proposed_built_looked_at_and_taken_out(page, app, found):
     painted(page)
     page.locator("[data-tab=model]").click()
     expect(page.locator("#shapesPanel")).to_contain_text("anything uncertain is left out")
-    expect(page.locator("[data-part=p1]")).to_have_value("add")
+    expect(page.locator("[data-part=p1]")).to_be_checked()
+    expect(page.locator(".sh-part").first).to_contain_text("Adds")
+    expect(page.locator("#shParts select")).to_have_count(0)  # whether it adds or cuts is not a choice
     unsure = page.locator(".sh-part.out")
     expect(unsure.first).to_contain_text("Proposed as left out:")
-    expect(unsure.first.locator("select")).to_have_value("out")
+    expect(unsure.first.locator("input")).not_to_be_checked()
     mesh = (found.mesh / "mesh_clean.ply").read_bytes()
     page.locator("#shBuild").click()
     shown(page, "solid")
@@ -218,6 +220,32 @@ def test_a_model_is_proposed_built_looked_at_and_taken_out(page, app, found):
     painted(page, "l0")
 
 
+def test_a_part_chosen_is_previewed_and_brought_into_view(page, found):
+    preview(page)
+    open_panel(page)
+    painted(page)
+    page.locator("[data-tab=model]").click()
+    home = page.locator("#shapesHome")
+    expect(home).to_have_attribute("data-ghosts", "")
+    out = page.locator(".sh-part.out")
+    name = out.locator("input").first.get_attribute("data-part")
+    view = page.locator("#view canvas").first
+    before = view.screenshot()
+    out.first.locator(".sh-item").click()  # one that is left out can be seen too, before there is a model
+    expect(home).to_have_attribute("data-ghosts", name)
+    assert view.screenshot() != before
+    out.first.locator(".sh-item").click()
+    expect(home).to_have_attribute("data-ghosts", "")
+    page.locator("#shBuild").click()
+    shown(page, "solid")
+    page.locator(f"[data-part={name}]").check()  # ticked: shown until the model has it
+    expect(home).to_have_attribute("data-ghosts", name)
+    page.locator("[data-sel=pp1]").click()
+    expect(home).to_have_attribute("data-ghosts", re.compile(rf"p1 {name}|{name} p1"))
+    page.locator(f"[data-part={name}]").uncheck()
+    expect(home).to_have_attribute("data-ghosts", "")
+
+
 def test_the_choices_are_the_users_and_are_kept_with_the_model(page, app, found):
     preview(page)
     open_panel(page)
@@ -225,9 +253,9 @@ def test_the_choices_are_the_users_and_are_kept_with_the_model(page, app, found)
     page.locator("#shBuild").click()
     shown(page, "solid")
     was = model_of(app)
-    part = page.locator(".sh-part.out select").first
+    part = page.locator(".sh-part.out input").first
     name = part.get_attribute("data-part")
-    part.select_option("add")
+    page.locator(f"[data-part={name}]").check()
     expect(page.locator("#shChanged")).to_be_visible()  # the one on show is the one before
     page.locator("#shBuild").click()
     for _ in range(300):
@@ -242,13 +270,13 @@ def test_the_choices_are_the_users_and_are_kept_with_the_model(page, app, found)
     page.locator("#tabPreview").click()
     open_panel(page)
     page.locator("[data-tab=model]").click()
-    expect(page.locator(f"[data-part={name}]")).to_have_value("add")
+    expect(page.locator(f"[data-part={name}]")).to_be_checked()
     expect(page.locator("#shChanged")).to_have_count(0)
     page.locator("#shTidy").uncheck()
     expect(page.locator("#shChanged")).to_be_visible()
     expect(page.locator("#shTidied")).to_have_count(0)
-    for s in page.locator("#shParts select").all():
-        s.select_option("out")
+    for s in page.locator("#shParts input").all():
+        s.uncheck()
     expect(page.locator("#shBuild")).to_be_disabled()
 
 

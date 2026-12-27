@@ -288,14 +288,13 @@ def _build_model(a: argparse.Namespace, ws: Workspace, progress) -> int:
     from . import shapemodel, shapes
     from .scale import made_before_cameras, mm_per_unit
 
-    ops = {}
+    use = {}
     for x in a.part:
-        k, _, op = x.partition("=")
-        ops[k] = op
+        k, _, use[k] = x.partition("=")
     found = shapes.load(ws)
     if not a.quiet and (found is None or shapes.outdated(ws, found) or a.tolerance not in (None, found["tolerance"])):
         shapes.detect(ws, a.tolerance, lambda share, what: progress(0.8 * share, what))
-    m = shapemodel.make(ws, not a.as_measured, ops, progress)
+    m = shapemodel.make(ws, not a.as_measured, use, progress)
     if a.quiet:
         return 0
     if a.json:
@@ -486,8 +485,8 @@ def build_parser() -> argparse.ArgumentParser:
                     "(default 0.4): less for a very smooth scan, more for a rough one")
     sp.add_argument("--build", action="store_true", help="build the clean model those shapes make, as a closed solid beside the scan's mesh "
                     "(they are found first when needed)")
-    sp.add_argument("--part", action="append", default=[], metavar="ID=add|subtract|out", help="with --build: what to do with a part, instead of "
-                    "what is proposed (repeat it)")
+    sp.add_argument("--part", action="append", default=[], metavar="ID=in|out", help="with --build: use a part or leave it out, instead of "
+                    "what is proposed (repeat it). Whether it adds or cuts comes from the scan")
     sp.add_argument("--as-measured", action="store_true", help="with --build: don't tidy the shapes up first (join, make flat, parallel, square, coaxial, equal)")
     out = sp.add_mutually_exclusive_group()
     out.add_argument("--json", action="store_true", help="print the result as JSON (lengths in the reconstruction's units)")

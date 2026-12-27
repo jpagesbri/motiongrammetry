@@ -4,14 +4,15 @@
 //
 //   const shapes = shapesPanel({ THREE, home, api, root, render, scan, pick, look, openPhoto, setSize, onToggle });
 //   shapes.open() / shapes.close() / shapes.on      the panel in `home`, and the colours in the 3D view
-//   shapes.tap(e)       a click on the model: the shape or leftover there
+//   shapes.tap(e)       a click on the model: the shape, part or leftover there
 //   shapes.refresh()    the scan changed (its mesh, its real size): read them again
 //   shapes.esc()        one step back: the selection, then the panel
 //   shapes.object       what it draws (hidden while a thumbnail is taken)
 //   shapes.alone        the clean model is on show: the scan's layers are not drawn with it
 //
 // The colours are drawn over the scan (the same triangles, a little nearer), so the layers stay as they were set.
-// The clean model is drawn instead of the scan. Lengths come in the reconstruction's units with mm_per_unit beside them, so a new real size only changes the text.
+// The clean model is drawn instead of the scan. The part chosen in the list is previewed see-through, in it or not (ghosts), and brought into view.
+// Lengths come in the reconstruction's units with mm_per_unit beside them, so a new real size only changes the text.
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -36,10 +37,44 @@ export function lengthText(x, size, mm, err = 0) {
   return `${v.toFixed(places)} ${unit}`;
 }
 
+/** What a part looks like, as a small drawing in its colour: filled when it adds, only its dashed outline when it cuts. */
+const DRAWING = { cylinder: '<path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><ellipse cx="12" cy="6" rx="8" ry="3"/>', sphere: '<circle cx="12" cy="12" r="9"/>', block: '<path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7z"/><path d="M3.5 7 12 11.5 20.5 7M12 11.5v10" fill="none"/>' };
+const drawing = (type, cuts, c) => `<svg class="sh-kind" viewBox="0 0 24 24" aria-hidden="true" stroke="${c}" stroke-width="2" stroke-linejoin="round" fill="${cuts ? 'none' : c}" fill-opacity=".45" ${cuts ? 'stroke-dasharray="3.5 2.5"' : ''}>${DRAWING[type]}</svg>`;
+
+/** A part as triangles around `c`, in units of `size`. A cylinder is a block of many sides, so its ends can be slanted. */
+function partGeometry(THREE, p, c, size) {
+  if (p.type === 'sphere') return new THREE.SphereGeometry(p.radius / size, 48, 24);
+  const V = (x) => new THREE.Vector3(...x), planes = (p.ends || p.faces).map((f) => ({ n: V(f.normal), d: (f.offset - f.beyond - V(f.normal).dot(c)) / size }));
+  if (p.type === 'cylinder') {
+    const a = V(p.axis).normalize(), u = new THREE.Vector3(Math.abs(a.x) < 0.7 ? 1 : 0, Math.abs(a.x) < 0.7 ? 0 : 1, 0).cross(a).normalize(), w = a.clone().cross(u);
+    for (let i = 0; i < 64; i++) { const t = i * Math.PI / 32; planes.push({ n: u.clone().multiplyScalar(Math.cos(t)).addScaledVector(w, Math.sin(t)), d: p.radius / size }); }
+  }
+  const xyz = [];
+  for (const f of planes) {  // each side: a large square, cut by all the others
+    const u = new THREE.Vector3(Math.abs(f.n.x) < 0.7 ? 1 : 0, Math.abs(f.n.x) < 0.7 ? 0 : 1, 0).cross(f.n).normalize(), w = f.n.clone().cross(u);
+    let at = [[-4, -4], [4, -4], [4, 4], [-4, 4]].map(([x, y]) => f.n.clone().multiplyScalar(f.d).addScaledVector(u, x).addScaledVector(w, y));
+    for (const g of planes) {
+      if (g === f || !at.length) continue;
+      const out = at.map((q) => g.n.dot(q) - g.d), next = [];
+      at.forEach((q, i) => {
+        const j = (i + 1) % at.length;
+        if (out[i] <= 1e-9) next.push(q);
+        if ((out[i] <= 1e-9) !== (out[j] <= 1e-9)) next.push(q.clone().lerp(at[j], out[i] / (out[i] - out[j])));
+      });
+      at = next;
+    }
+    for (let i = 2; i < at.length; i++) for (const q of [at[0], at[i - 1], at[i]]) xyz.push(q.x, q.y, q.z);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(xyz, 3)); g.computeVertexNormals();
+  return g;
+}
+
 export function shapesPanel(P) {
   const { THREE } = P;
-  const S = { on: false, tab: 'shapes', tidy: true, ops: {}, show: 'parts', scan: null, data: null, sel: null, photo: 0, whole: false, timer: 0, msg: '', colours: true, mesh: null, drawn: null, tolerance: null, turn: 0 };
+  const S = { on: false, tab: 'shapes', tidy: true, use: {}, show: 'parts', scan: null, data: null, sel: null, photo: 0, whole: false, timer: 0, msg: '', colours: true, mesh: null, drawn: null, tolerance: null, turn: 0 };
   const object = new THREE.Group(); object.visible = false; P.root.add(object);
+  const ghosts = new THREE.Group(); object.add(ghosts);
   const home = P.home;
   home.innerHTML = `<div class="orient shapes" id="shapesPanel">
     <h2>Shapes</h2><div class="modes wide" id="shTabs" role="tablist" aria-label="Shapes or the model made of them" hidden><button type="button" role="tab" data-tab="shapes">Shapes</button><button type="button" role="tab" data-tab="model">Model</button></div>
@@ -67,7 +102,7 @@ export function shapesPanel(P) {
     if (first || before !== res()?.labels || had !== model()?.folder) {  // the choices the model was built with, else those proposed
       const m = d.model_outdated ? null : model();
       S.tidy = m ? m.tidy : first ? true : S.tidy;
-      S.ops = opsOf(m);
+      S.use = useOf(m);
       if (!first && m && had !== m.folder) { S.tab = 'model'; S.show = 'parts'; S.sel = null; }
     }
     if (res()?.labels !== before) {
@@ -145,8 +180,9 @@ export function shapesPanel(P) {
     photo();
   }
   // ------------------------------------------------------------ the model made of them
-  const opOf = (p) => (p.use ? p.op : 'out'), chosen = (p) => S.ops[p.id] ?? opOf(p);
-  const opsOf = (m) => (m ? Object.fromEntries(m.parts.map((p) => [p.id, opOf(p)])) : {});
+  // Which parts are in it is the user's choice; whether one adds or cuts is not: the scan shows which side of it is solid
+  const chosen = (p) => S.use[p.id] ?? p.use;
+  const useOf = (m) => (m ? Object.fromEntries(m.parts.map((p) => [p.id, p.use])) : {});
   const by = (n) => ('angle' in n ? deg(n.angle) : 'off' in n ? len(n.off, n.off / 5) : '');
   const note = (n) => ({ joined: 'joined into one', flat: 'taken as flat', coaxial: `put on the axis of ${n.to} (was ${by(n)} off)`, parallel: `made parallel to ${n.to} (was ${by(n)} off)`,
     square: `made square to ${n.to || 'the others'} (was ${by(n)} off)`, same: `given the radius of ${n.to} (was ${by(n)} off)`, level: `put level with ${n.to} (was ${by(n)} off)` })[n.what];
@@ -155,28 +191,29 @@ export function shapesPanel(P) {
     open: () => 'the scan leaves its diameter quite open', out: () => `${Math.round(100 * w.value)}% of it would be outside the scan`, full: () => `${Math.round(100 * w.value)}% of it is solid in the scan`,
     within: () => 'it is inside the other parts already', nothing: () => 'it takes nothing away from the other parts' })[w.what]();
   const was = (x) => { const w = x.was.filter((y) => y.diameter); return x.diameter && w.length ? `measured ⌀ ${w.map((y) => len(y.diameter, y.plus_minus)).join(' and ')}, now ${len(x.diameter, x.plus_minus)}` : ''; };
-  const same = (m) => !!m && m.tidy === S.tidy && plan().parts.every((p) => chosen(p) === opsOf(m)[p.id]);
+  const same = (m) => !!m && m.tidy === S.tidy && plan().parts.every((p) => chosen(p) === useOf(m)[p.id]);
   function drawModel(old) {
     const d = S.data, p = plan(), m = model(), at = Object.fromEntries(p.surfaces.map((x) => [x.id, x]));
     const parts = p.parts.map((x) => {
-      const s = at[x.on[0]], op = chosen(x), e = s.plus_minus;
+      const s = at[x.on[0]], on = chosen(x), e = s.plus_minus;
       const name = x.type === 'block' ? `Block ${x.sizes.map((y) => len(y, s.error)).join(' × ')}` : `${KIND[x.type]} ⌀ ${len(2 * x.radius, e)}${e ? ` ± ${len(e, e)}` : ''}`;
       const label = name.replace(/ (?=u\b|mm\b|m\b)/g, '\u00a0');
       const ends = (x.ends || x.faces || []), scan = ends.filter((f) => f.how === 'scan').length, faces = ends.filter((f) => f.by).map((f) => f.by);
       const more = [x.type === 'block' ? `between flat faces ${x.on.join(', ')}` : `from shape ${x.on[0]}${x.type === 'cylinder' ? `, length ${len(x.length, s.error)}` : ''}`,
         x.type === 'cylinder' && faces.length ? `up to flat face${faces.length > 1 ? 's' : ''} ${faces.join(' and ')}` : '', scan ? `${scan > 1 ? 'both ends' : 'one end'} only where the scan stops: no face was found there` : ''].filter(Boolean).join('; ');
       const doubt = x.why.length ? `<small class="sh-why">${x.use ? '' : 'Proposed as left out: '}${x.why.map(why).join('; ')}</small>` : '';
-      return `<li class="sh-part${op === 'out' ? ' out' : ''}"><button type="button" class="sh-item" data-sel="p${x.id}" aria-pressed="${S.sel === `p${x.id}`}"><i style="background:${colour(partHue(x))}"></i><span><b>${label}</b><small>${more}</small>${doubt}</span></button>
-        <select data-part="${x.id}" aria-label="${esc(name)}: add, subtract or leave out">${[['add', 'Add'], ['subtract', 'Subtract'], ['out', 'Leave out']].map(([v, l]) => `<option value="${v}" ${op === v ? 'selected' : ''}>${l}</option>`).join('')}</select></li>`;
+      return `<li class="sh-part${on ? '' : ' out'}"><button type="button" class="sh-item" data-sel="p${x.id}" aria-pressed="${S.sel === `p${x.id}`}">${drawing(x.type, x.op !== 'add', colour(partHue(x)))}<span><b>${label}</b><small><em>${x.op === 'add' ? 'Adds' : 'Cuts'}</em> · ${more}</small>${doubt}</span></button>
+        <label class="sh-use"><input type="checkbox" data-part="${x.id}" aria-label="${esc(name)}: use it in the model" ${on ? 'checked' : ''}>Use</label></li>`;
     }).join('');
-    const inUse = new Set(p.parts.filter((x) => chosen(x) !== 'out').flatMap((x) => [...x.on, ...(x.ends || x.faces || []).map((f) => f.by)]));
+    const inUse = new Set(p.parts.filter(chosen).flatMap((x) => [...x.on, ...(x.ends || x.faces || []).map((f) => f.by)]));
     const rest = p.surfaces.filter((x) => !inUse.has(x.id)), changed = p.surfaces.filter((x) => x.notes.length);
     const lines = [...changed.map((x) => `<li><b>${x.id}</b>: ${x.notes.map(note).join(', ')}${was(x) ? `; ${was(x)}` : ''}</li>`),
       ...p.kept.map((k) => `<li><b>${k.shape}</b>: left as measured, ${by(k)} off ${WHAT[k.what]} ${k.to}: more than the scan's roughness</li>`)];
     $('shBuild').textContent = m ? 'Build again' : 'Build the model';
-    $('shBuild').disabled = !!d.outdated || !p.parts.some((x) => chosen(x) === 'add');
+    $('shBuild').disabled = !!d.outdated || !p.parts.some((x) => chosen(x) && x.op === 'add');
     $('shBody').innerHTML = `${old || (m && d.model_outdated ? `<div class="sh-note warn" id="shModelOld"><b>The model is out of date:</b> ${esc(d.model_outdated)}. Build it again; until then it is not drawn.</div>` : '')}
-      <div class="pghint">A clean, closed model made of whole shapes, kept beside your scan, whose mesh is not changed. This is what the app proposes: anything uncertain is left out. Change what you know better.</div>
+      <div class="pghint">A clean, closed model made of whole shapes, kept beside your scan, whose mesh is not changed. This is what the app proposes: anything uncertain is left out. Tick or untick what you know better. Whether a part adds or cuts comes from the scan.</div>
+      <div class="pghint">Choose a part to see it on the model, see-through and in the colour of its drawing here. A dashed drawing is a part that cuts.</div>
       ${d.mm_per_unit ? '' : `<div class="sh-note" id="shUnits"><b>No real size${d.behind ? ' for this mesh' : ' set'}:</b> lengths are relative (u), here and in the STL (1 u = 1 mm).${d.behind ? '' : '<button type="button" class="btn" data-do="size">Set the real size…</button>'}</div>`}
       ${m ? result(m) : ''}
       <h3>Parts</h3>${p.parts.length ? `<ul class="sh-list" id="shParts">${parts}</ul>` : '<div class="sh-note warn" id="shNoParts">These shapes make no closed part: there is no whole cylinder or ball, and no flat faces that close a block.</div>'}
@@ -283,12 +320,36 @@ export function shapesPanel(P) {
     const el = S.sel && home.querySelector(`[data-sel="${S.sel}"]`);
     if (!el) return;
     if (!look) el.scrollIntoView({ block: 'nearest' }); else el.focus({ preventScroll: true });
-    if (S.sel[0] === 'p') return;  // a whole part: seen best from where you are
+    if (S.sel[0] === 'p') { if (look) frame(); return; }
     const x = S.sel[0] === 's' ? res().shapes[+S.sel.slice(1)] : areas()[+S.sel.slice(1)];
     if (look && !S.data.outdated) P.look(x.at, x.facing, res().size);
   }
 
   // ------------------------------------------------------------ the colours on the model
+  const partOf = (k) => {  // the part that a shape found is in, one in use first
+    const p = plan(), on = p.surfaces.filter((x) => x.of.includes(k)).map((x) => x.id), of = p.parts.filter((x) => x.on.some((i) => on.includes(i)));
+    return of.find(chosen) || of[0];
+  };
+  function haunt() {  // see-through: the part chosen, and those ticked that the model on show doesn't have yet
+    ghosts.children.slice().forEach((g) => { ghosts.remove(g); g.geometry.dispose(); g.material.dispose(); });
+    const parts = S.tab === 'model' && wanted() ? plan().parts : [], made = kind() !== 'surface' && model()?.tidy === S.tidy ? useOf(model()) : null;
+    const show = parts.filter((p) => S.sel === `p${p.id}` || made && chosen(p) && !made[p.id]), size = res()?.size;
+    for (const p of show) {
+      const c = new THREE.Vector3(...(p.centre || plan().surfaces.find((x) => x.id === p.on[0]).at)), g = partGeometry(THREE, p, c, size), color = colour(partHue(p));
+      const seen = { color, transparent: true, depthTest: false, depthWrite: false };  // through whatever is before it
+      const body = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ ...seen, opacity: 0.45, roughness: .85, metalness: 0 }));
+      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(g, 20), new THREE.LineBasicMaterial({ ...seen, opacity: 0.95 }));
+      for (const o of [body, edges]) { o.position.copy(c); o.scale.setScalar(size); o.renderOrder = 10; o.userData.part = p.id; ghosts.add(o); }
+    }
+    home.dataset.ghosts = show.map((p) => p.id).join(' ');  // for the browser tests
+  }
+  function frame() {  // the part chosen, all of it in view
+    const g = ghosts.children.find((o) => `p${o.userData.part}` === S.sel); if (!g) return;
+    g.updateWorldMatrix(true, false); g.geometry.computeBoundingSphere();
+    const ball = g.geometry.boundingSphere.clone();
+    ball.radius = Math.max(1.3 * ball.radius, 0.25);  // with enough of the object around a small one to see where it is
+    P.frame(ball.applyMatrix4(g.matrixWorld));
+  }
   function clear() {
     if (S.mesh) { object.remove(S.mesh); S.mesh.geometry.dispose(); [S.mesh.material].flat().forEach((m) => m.dispose()); }
     S.mesh = S.drawn = null;
@@ -302,6 +363,7 @@ export function shapesPanel(P) {
   }
   async function paint() {
     const want = wanted();
+    haunt();
     if (!want) { clear(); object.visible = false; P.render(); return; }
     if (S.drawn !== want) {
       clear(); S.drawn = want;
@@ -312,22 +374,31 @@ export function shapesPanel(P) {
       if (kind() === 'deviation') buildFar(buf); else build(buf);
     }
     if (!S.mesh) return;  // on its way
-    object.visible = kind() !== 'surface' || S.colours;
+    haunt();
+    object.visible = kind() !== 'surface' || S.colours || S.tab === 'model';
     if (kind() === 'surface') colourShapes();
     else if (kind() === 'solid') S.mesh.material.forEach((m) => {
       const p = model().parts[m.userData.label];
       m.color.set(colour(partHue(p)));
       if (S.sel && S.sel !== `p${p.id}`) m.color.lerp(new THREE.Color('#8b919c'), 0.8);
+      const gone = model().tidy === S.tidy && S.use[p.id] === false;  // taken out since: fades until it is built again
+      Object.assign(m, { transparent: gone, opacity: gone ? 0.25 : 1, depthWrite: !gone, needsUpdate: true });
     });
     home.dataset.painted = kind() === 'surface' ? `${S.mesh.material.length}/${S.sel || ''}` : `${kind()}/${S.sel || ''}`;  // for the browser tests
     P.render();
   }
   function colourShapes() {
-    const c = new THREE.Color();
+    const c = new THREE.Color(), grey = new THREE.Color('#4a515d');
     S.mesh.material.forEach((m) => {
-      const l = m.userData.label, mine = l < BITS ? `s${l >> 1}` : l >= LEFT ? `l${l - LEFT}` : 'bits';
+      const l = m.userData.label;
+      if (S.tab === 'model') {  // in the colours of the parts, as in the list; grey: what no part in use has
+        const p = l < BITS && partOf(l >> 1);
+        if (p && (chosen(p) || S.sel === `p${p.id}`)) { c.set(colour(partHue(p), !!(l & 1))); if (S.sel && S.sel !== `p${p.id}`) c.lerp(grey, 0.88); } else c.set('#8b919c');
+        m.color.copy(c); return;
+      }
+      const mine = l < BITS ? `s${l >> 1}` : l >= LEFT ? `l${l - LEFT}` : 'bits';
       c.set(l < BITS ? colour(l >> 1, !!(l & 1)) : l >= LEFT ? LEFT_COLOR : '#a5623f');
-      if (S.sel && S.sel !== mine) c.lerp(new THREE.Color('#4a515d'), 0.88);
+      if (S.sel && S.sel !== mine) c.lerp(grey, 0.88);
       m.color.copy(c);
     });
   }
@@ -382,6 +453,11 @@ export function shapesPanel(P) {
       S.msg = ''; if (key !== S.sel) select(key, false); return;
     }
     const l = S.mesh.material[hit.face.materialIndex].userData.label;
+    if (S.tab === 'model') {
+      const p = l < BITS && partOf(l >> 1);
+      if (!p) { S.msg = 'No part is made of this place.'; $('shMsg').textContent = S.msg; } else if (S.sel !== `p${p.id}`) { S.msg = ''; select(`p${p.id}`, false); }
+      return;
+    }
     if (l === BITS) { S.msg = 'A bit too small to list.'; $('shMsg').textContent = S.msg; return; }
     const key = l < BITS ? `s${l >> 1}` : `l${l - LEFT}`;
     S.msg = ''; if (key !== S.sel) select(key, false);
@@ -390,14 +466,14 @@ export function shapesPanel(P) {
   // ------------------------------------------------------------ opening and closing
   function open() {
     if (S.on) return;
-    Object.assign(S, { on: true, scan: P.scan(), data: null, sel: null, msg: '', colours: true, tab: 'shapes', show: 'parts', tidy: true, ops: {} });
+    Object.assign(S, { on: true, scan: P.scan(), data: null, sel: null, msg: '', colours: true, tab: 'shapes', show: 'parts', tidy: true, use: {} });
     home.hidden = false; P.onToggle(); draw();
     load().catch(fail);
   }
   function close() {
     if (!S.on) return;
     S.on = false; S.turn++; clearTimeout(S.timer);
-    clear(); object.visible = false; S.data = null; delete home.dataset.painted;
+    clear(); object.visible = false; S.data = null; delete home.dataset.painted; delete home.dataset.ghosts;
     home.hidden = true; P.onToggle(); P.render();
   }
   home.addEventListener('click', (e) => {
@@ -419,12 +495,12 @@ export function shapesPanel(P) {
     if (e.target.id === 'shColours') { S.colours = e.target.checked; paint(); }
     const part = e.target.dataset.part;
     if (!part && e.target.id !== 'shTidy') return;
-    if (part) S.ops[part] = e.target.value; else { S.tidy = e.target.checked; S.ops = opsOf(!S.data.model_outdated && model()?.tidy === S.tidy && model()); S.sel = null; }  // other parts
+    if (part) { S.use[part] = e.target.checked; S.sel = e.target.checked ? `p${part}` : null; } else { S.tidy = e.target.checked; S.use = useOf(!S.data.model_outdated && model()?.tidy === S.tidy && model()); S.sel = null; }  // other parts
     const side = home.closest('.pvside'), keep = side?.scrollTop;
-    S.msg = ''; draw(); paint(); if (side) side.scrollTop = keep;
+    S.msg = ''; draw(); paint(); if (part && S.sel) frame(); if (side) side.scrollTop = keep;
     home.querySelector(part ? `[data-part="${part}"]` : '#shTidy')?.focus({ preventScroll: true });
   });
-  $('shBuild').addEventListener('click', () => post('/build', { tidy: S.tidy, parts: Object.fromEntries(plan().parts.map((p) => [p.id, chosen(p)])) }));
+  $('shBuild').addEventListener('click', () => post('/build', { tidy: S.tidy, parts: Object.fromEntries(plan().parts.map((p) => [p.id, chosen(p) ? 'in' : 'out'])) }));
   $('shFind').addEventListener('click', () => post('', { tolerance: Number($('shTol').value) }));
   $('shClose').addEventListener('click', close);
 

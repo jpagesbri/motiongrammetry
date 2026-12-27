@@ -28,16 +28,16 @@ MADE = {"bracket": lambda: solids.bracket(**SCAN), "collar": lambda: solids.coll
 
 
 class Built:
-    """A mesh, its shapes, and the solid of the parts proposed (or of ``ops``)."""
+    """A mesh, its shapes, and the solid of the parts proposed (or of those in ``use``)."""
 
-    def __init__(self, *mesh, tidy=True, ops=None):
+    def __init__(self, *mesh, tidy=True, use=None):
         if isinstance(mesh[0], str):  # one of MADE, searched once for all the tests
             self.v, self.f, self.found, _ = searched(mesh[0])
         else:
             self.v, self.f = mesh
             self.found, _ = look(*mesh)
         v, f = self.v, self.f
-        self.m = shapemodel.choose({**self.found, "mesh": {}}, tidy, ops)
+        self.m = shapemodel.choose({**self.found, "mesh": {}}, tidy, use)
         self.size, self.centre = shapefit.object_size(v, f)
         self.used = [p for p in self.m["parts"] if p["use"]]
         self.V, self.F, self.of, self.about = shapesolid.solid(self.used, self.size, self.centre)
@@ -187,21 +187,20 @@ def test_what_is_uncertain_is_proposed_as_left_out_with_its_reason():
     assert np.median(d) * b.size > 2
 
 
-def test_the_user_can_leave_parts_out_and_turn_them_over():
+def test_the_user_can_leave_parts_out_but_not_turn_them_over():
     b = Built("bracket")
     hole = next(p["id"] for p in b.used if p["op"] == "subtract")
     boss = next(p["id"] for p in b.used if p["type"] == "cylinder" and p["op"] == "add")
-    filled = Built("bracket", ops={hole: "out"})
+    filled = Built("bracket", use={hole: "out"})
     assert near(filled.about["volume"] - b.about["volume"], np.pi * 49 * 20, 0.05)
-    turned = Built("bracket", ops={boss: "subtract"})  # it stands on the block: taking it away takes nothing
-    assert turned.about["volume"] < b.about["volume"] - 0.9 * np.pi * 144 * 22
-    p = next(p for p in turned.m["parts"] if p["id"] == boss)
-    assert p["op"] == "subtract" and p["proposed"] == "add"
+    p = next(p for p in filled.m["parts"] if p["id"] == hole)
+    assert not p["use"] and p["proposed"] and p["op"] == "subtract"  # what it does stays
+    assert Built("bracket", use={hole: "in", boss: "in"}).about == b.about
     with pytest.raises(shapesolid.NoSolid, match="nothing is added"):
-        Built("bracket", ops={p["id"]: "out" if p["op"] == "add" else "subtract" for p in b.used})
-    for bad in ({"p99": "add"}, {hole: "melt"}):
+        Built("bracket", use={p["id"]: "out" for p in b.used if p["op"] == "add"})
+    for bad in ({"p99": "in"}, {hole: "melt"}, {boss: "subtract"}, {hole: "add"}):
         with pytest.raises(ValueError, match="no such part"):
-            Built("bracket", ops=bad)
+            Built("bracket", use=bad)
 
 
 def test_parts_that_leave_nothing_make_no_solid():
@@ -252,7 +251,7 @@ def test_a_part_that_no_search_found_builds_from_the_list_alone(ws):
     shapes_json = (ws.root / "shapes" / "shapes.json").read_bytes()
     ball = {"id": "u1", "origin": "user", "of": [], "kind": "sphere", "diameter": 0.2, "plus_minus": 0, "error": 0.001, "share": 0.01,
             "steady": True, "at": [0.33, 0, 0], "facing": [1, 0, 0], "was": [], "notes": []}
-    part = {"id": "u1", "origin": "user", "type": "sphere", "on": ["u1"], "op": "add", "use": True, "why": [], "proposed": "out",
+    part = {"id": "u1", "origin": "user", "type": "sphere", "on": ["u1"], "op": "add", "use": True, "why": [], "proposed": False,
             "centre": [0.33, 0, 0], "radius": 0.1, "volume": 4.19e-3}
     more = {**m, "surfaces": [*m["surfaces"], ball], "parts": [*m["parts"], part]}
     on[lump] = len(more["surfaces"])
@@ -289,7 +288,7 @@ def test_the_model_is_outdated_once_the_mesh_or_the_shapes_change(ws):
 def test_a_failed_build_leaves_the_earlier_model(ws):
     m = shapemodel.make(ws)
     with pytest.raises(shapesolid.NoSolid):
-        shapemodel.make(ws, ops={p["id"]: "out" for p in m["parts"]})
+        shapemodel.make(ws, use={p["id"]: "out" for p in m["parts"]})
     assert shapemodel.load(ws)["folder"] == m["folder"] and shapes.state(ws)["model_outdated"] is None
 
 
@@ -325,7 +324,7 @@ def test_the_stl_is_at_the_real_size_or_says_it_has_none(ws):
 def test_the_command_builds_and_says_what_it_did(ws, capsys, caplog):
     assert cli.main(["shapes", str(ws.root), "--build"]) == 0
     said = capsys.readouterr().out
-    assert "closed solid" in said and "add" in said and "not in the model 1" in said and "No real size" in said
+    assert "closed solid" in said and "adds" in said and "not in the model 1" in said and "No real size" in said
     first = shapemodel.load(ws)["parts"][0]["id"]
     assert cli.main(["shapes", str(ws.root), "--build", "--part", f"{first}=out"]) == 1
     assert "nothing is added" in caplog.text
@@ -370,7 +369,7 @@ def test_the_page_builds_a_model_and_reads_it(scan):
 
 def test_bad_requests_to_build_are_refused(scan):
     url, app, ws = scan
-    for body in ({"parts": {"p1": "melt"}}, {"parts": {"../x": "add"}}, {"parts": [1]}, {"tidy": "yes"}):
+    for body in ({"parts": {"p1": "melt"}}, {"parts": {"p1": "subtract"}}, {"parts": {"../x": "in"}}, {"parts": [1]}, {"tidy": "yes"}):
         code, said = call(url + "/shapes/build", "POST", body)
         assert code >= 400 and said["error"]
 

@@ -31,7 +31,8 @@
 .sh-msg { margin-top: 6px; font-size: 12px; color: var(--warn); } .sh-msg:empty { display: none; }
 #shTabs { margin: 2px 0 10px; } #shTabs[hidden] { display: none; }
 .sh-part { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px; border-radius: 7px; }
-.sh-part select { margin-top: 5px; } .sh-part.out .sh-item > span > b, .sh-part.out .sh-item > i { opacity: .45; }
+.sh-use { display: flex; align-items: center; gap: 5px; padding: 6px; font-size: 12px; cursor: pointer; } .sh-part em { font-style: normal; font-weight: 600; color: var(--text); } .sh-part.out .sh-item > span > b { opacity: .45; }
+.sh-part .sh-item { grid-template-columns: 24px minmax(0, 1fr); } .sh-kind { width: 24px; height: 24px; }
 .sh-item .sh-why { color: var(--warn); }
 .sh-tidied { margin: 6px 0; font-size: 12px; } .sh-tidied summary { cursor: pointer; padding: 4px 0; }
 #shRest { margin-top: 6px; }
