@@ -28,8 +28,8 @@ from . import shapes
 from .workspace import Workspace
 
 MODEL = "model.json"
-BUILD = 1  # bump when a model made earlier would come out otherwise: it is outdated
-OPS = ("add", "subtract", "out")
+BUILD = 2  # bump when a model made earlier would come out otherwise: it is outdated
+CHOICES = ("in", "out")  # what the user decides; whether a part adds or cuts is the scan's to say: which side of it is solid
 
 
 def _digest(d: dict) -> str:
@@ -66,21 +66,20 @@ def current(ws: Workspace) -> tuple[Path, str] | None:
     return (_folder(ws, m) / "solid.ply", m["mesh"]["kind"]) if m and not outdated(ws, m) else None
 
 
-def choose(found: dict, tidy: bool = True, ops: dict | None = None) -> dict:
-    """The list of parts and surfaces from a search: its proposal, with the user's choices (part id -> one of ``OPS``) over it."""
+def choose(found: dict, tidy: bool = True, use: dict | None = None) -> dict:
+    """The list of parts and surfaces from a search: its proposal, with the user's choices (part id -> "in" or "out") over it.
+    What a part does (``op``) is never a choice: the opposite of what the scan shows only makes a wrong model."""
     if not found.get("plans"):
         raise ValueError("there are no shapes to build with")
     plan = json.loads(json.dumps(found["plans"]["tidy" if tidy else "measured"]))
     ids = {p["id"] for p in plan["parts"]}
-    for k, op in (ops or {}).items():
-        if k not in ids or op not in OPS:
-            raise ValueError(f"part {k}: {op}: no such part, or not one of {', '.join(OPS)}")
+    for k, x in (use or {}).items():
+        if k not in ids or x not in CHOICES:
+            raise ValueError(f"part {k}: {x}: no such part, or not one of {', '.join(CHOICES)}")
     for p in plan["parts"]:
-        p["proposed"] = p["op"] if p["use"] else "out"
-        op = (ops or {}).get(p["id"], p["proposed"])
-        p["use"] = op != "out"
-        if p["use"]:
-            p["op"] = op
+        p["proposed"] = p["use"]
+        if p["id"] in (use or {}):
+            p["use"] = use[p["id"]] == "in"
     return {"tidy": tidy, "size": found["size"], "tolerance": found["tolerance"], "mesh": found["mesh"], "digest": _digest(found), **plan}
 
 
@@ -147,7 +146,7 @@ def build(ws: Workspace, m: dict, on: np.ndarray, progress=None) -> dict:
     return m
 
 
-def make(ws: Workspace, tidy: bool = True, ops: dict | None = None, progress=None) -> dict:
+def make(ws: Workspace, tidy: bool = True, use: dict | None = None, progress=None) -> dict:
     """Build the model from the shapes last found, as proposed or with the user's choices."""
     found = shapes.load(ws)
     if found is None:
@@ -157,7 +156,7 @@ def make(ws: Workspace, tidy: bool = True, ops: dict | None = None, progress=Non
         raise RuntimeError(f"the shapes are out of date ({why}): find them again")
     if not found["suits"]:
         raise RuntimeError("simple shapes don't suit this scan, so there is nothing to build a model from")
-    m = choose(found, tidy, ops)
+    m = choose(found, tidy, use)
     return build(ws, m, rest_on(found, m["surfaces"], shapes.labels(ws, found)), progress)
 
 
@@ -214,7 +213,8 @@ def report(m: dict, mm: float | None) -> str:
             pm = x["plus_minus"]
             what = f"{shapes.KIND[p['type']]} {p['on'][0]}: diameter {t(2 * p['radius'], pm)}" + (f" ± {t(pm, pm)}" if pm else "")
             what += f", length {t(p['length'], x['error'])}" if p["type"] == "cylinder" else ""
-        lines.append(f"  {p['id']}  {p['op'] if p['use'] else 'left out':8s}  {what}" + "".join(f"\n{'':16s}{why_text(w)}" for w in p["why"]))
+        does = "adds" if p["op"] == "add" else "cuts"
+        lines.append(f"  {p['id']}  {does if p['use'] else 'left out':8s}  {what}" + ("" if p["use"] else f" ({does})") + "".join(f"\n{'':16s}{why_text(w)}" for w in p["why"]))
     s, d = m["solid"], m["deviation"]
     k = (mm or 100 / m["size"]) ** 3
     lines.append(f"\nA closed solid of {s['faces']:,} faces, volume {s['volume'] * k / (1000 if mm else 1):.4g} {'cm³' if mm else 'u³'}"

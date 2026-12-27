@@ -617,7 +617,7 @@ scene3.add(pivot);
 const root = new THREE.Group();
 root.matrixAutoUpdate = false;
 pivot.add(root);
-const shapes = shapesPanel({ THREE, home: $('shapesHome'), api, root, render, look: lookFrom, scan: () => current,
+const shapes = shapesPanel({ THREE, home: $('shapesHome'), api, root, render, look: lookFrom, frame: frameOn, scan: () => current,
   onToggle: () => { sideShown(!$('orientHome').hidden); $('shapesBtn').classList.toggle('on', shapes.on); $('shapesBtn').setAttribute('aria-expanded', shapes.on); },
   pick: (e, objs) => {
     const b = renderer.domElement.getBoundingClientRect();
@@ -1490,6 +1490,12 @@ function lookFrom(at, facing, size) {  // a place on the model, seen from the si
   }
   controls.target.copy(p); camera.position.copy(p).addScaledVector(away.normalize(), far);
   camera.updateProjectionMatrix(); controls.update(); render();
+}
+function frameOn({ center, radius }) {  // all of a sphere in view, from the side you are looking from
+  const away = camera.position.clone().sub(controls.target).normalize(), half = THREE.MathUtils.degToRad(persp.fov / 2);
+  const narrow = Math.min(half, Math.atan(Math.tan(half) * persp.aspect));
+  controls.target.copy(center); persp.position.copy(center).addScaledVector(away, 1.15 * radius / Math.sin(narrow)); persp.lookAt(center);
+  proj.framed(); render();
 }
 $('shapesBtn').addEventListener('click', () => (shapes.on ? shapes.close() : shapesOpen()));
 

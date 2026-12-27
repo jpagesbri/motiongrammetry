@@ -135,7 +135,7 @@ turned, jittered or simplified. The pump's smallest shapes still come and go und
 
 ### A model made of the shapes
 
-`mg shapes work/ --build` (or the panel's **Model** tab) makes a clean, closed solid from the shapes found. `--part p3=subtract` (`add`, `out`) changes what a part does,
+`mg shapes work/ --build` (or the panel's **Model** tab) makes a clean, closed solid from the shapes found. `--part p3=in` (or `out`) uses a part or leaves it out (whether it adds or cuts is not a choice: the scan shows which side is solid),
 `--as-measured` leaves the tidying up out. The geometry is `shapesolid.py`, with [manifold3d](https://github.com/elalish/manifold) for the solids; `shapemodel.py` keeps it with the scan.
 
 1. **Tidying up.** A shape is made parallel or square to a larger one, put on its axis, given its radius or put level with it only when that moves the shape, over its own surface,

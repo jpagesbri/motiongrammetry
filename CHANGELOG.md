@@ -11,8 +11,8 @@ the image with that version, and the About page and `mg --version` show it.
 ## Unreleased
 
 - **Build a clean model from the shapes** (#88, second part). **Find shapes** has a second tab, **Model**. It proposes which cylinders, spheres
-  and blocks make the object and whether each is added or subtracted; what is uncertain is proposed as left out, with the reason, and you can change every
-  choice. **Build the model** makes one closed solid of them, says how far the scan is from it, colours the scan by that distance and lists the areas that are not in
+  and blocks make the object and whether each is added or subtracted; what is uncertain is proposed as left out, with the reason, and you can take each part in
+  or out (whether it adds or cuts comes from the scan). The part you choose is previewed see-through on the model, with all of it in view. **Build the model** makes one closed solid of them, says how far the scan is from it, colours the scan by that distance and lists the areas that are not in
   the model. Shapes are tidied up first (made parallel, square, equal, on one axis, or joined) only where the scan leaves it open; the
   list says by how much, with the measured value, and it can be switched off. The model is kept beside the scan, whose mesh is not changed, says when it is out of date, and
   comes out as an STL at the real size, from there or from **Export…** (**Model made of shapes**). In a terminal, `mg shapes --build`. New dependency: manifold3d (Apache-2.0).
