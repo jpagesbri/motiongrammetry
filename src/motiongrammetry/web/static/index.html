@@ -617,7 +617,7 @@ scene3.add(pivot);
 const root = new THREE.Group();
 root.matrixAutoUpdate = false;
 pivot.add(root);
-const shapes = shapesPanel({ THREE, home: $('shapesHome'), api, root, render, look: lookFrom, frame: frameOn, scan: () => current,
+const shapes = shapesPanel({ THREE, home: $('shapesHome'), api, root, render, controls, canvas: renderer.domElement, onPhone: () => phone.on, scanShown: () => ['custom', 'textured', 'clean'].some((k) => layerObj[k]?.visible), look: lookFrom, frame: frameOn, scan: () => current,
   onToggle: () => { sideShown(!$('orientHome').hidden); $('shapesBtn').classList.toggle('on', shapes.on); $('shapesBtn').setAttribute('aria-expanded', shapes.on); },
   pick: (e, objs) => {
     const b = renderer.domElement.getBoundingClientRect();
@@ -639,7 +639,8 @@ function render() {
     pending = false;
     fadeWires();
     nav.clip();  // near / far follow the camera (#22)
-    const under = shapes.alone ? Object.values(layerObj).filter((o) => o?.visible) : [];  // the clean model is seen without the scan
+    // the clean model is seen without the scan; a detail is marked on the scan as it is, without what floats around it
+    const under = shapes.on ? Object.entries(layerObj).filter(([k, o]) => o?.visible && (shapes.alone || shapes.marking && !MESH_LAYERS.includes(k))).map(([, o]) => o) : [];
     under.forEach((o) => { o.visible = false; });
     renderer.render(scene3, camera);
     under.forEach((o) => { o.visible = true; });
@@ -1480,19 +1481,22 @@ function shapesOpen() {
   if (shapes.on || !wsState || !sideFree('look for shapes')) return;
   sizeClose(); shapes.open();
 }
+function turnTo(away, facing) {  // the side something faces, a little from above and the side: straight on, nothing shows how it stands out
+  const f = new THREE.Vector3(...facing).transformDirection(root.matrixWorld), now = away.clone().normalize();
+  return away.copy(f).addScaledVector(now.addScaledVector(f, -now.dot(f)), 0.35).normalize();
+}
 function lookFrom(at, facing, size) {  // a place on the model, seen from the side it faces, or from where you are
   root.updateMatrixWorld(true);
   const p = new THREE.Vector3(...at).applyMatrix4(root.matrixWorld), away = camera.position.clone().sub(controls.target);
   const far = Math.min(away.length(), 1.6 * size) || size;
-  if (facing) {  // a little from above and the side: straight on, nothing shows how it stands out
-    const f = new THREE.Vector3(...facing).transformDirection(root.matrixWorld), now = away.clone().normalize();
-    away.copy(f).addScaledVector(now.addScaledVector(f, -now.dot(f)), 0.35);
-  }
+  if (facing) turnTo(away, facing);
   controls.target.copy(p); camera.position.copy(p).addScaledVector(away.normalize(), far);
   camera.updateProjectionMatrix(); controls.update(); render();
 }
-function frameOn({ center, radius }) {  // all of a sphere in view, from the side you are looking from
-  const away = camera.position.clone().sub(controls.target).normalize(), half = THREE.MathUtils.degToRad(persp.fov / 2);
+function frameOn({ center, radius }, facing) {  // all of a sphere in view, from the side you are looking from, unless what is there faces another
+  const away = camera.position.clone().sub(controls.target).normalize();
+  if (facing && away.dot(new THREE.Vector3(...facing).transformDirection(root.matrixWorld)) < 0.3) turnTo(away, facing);
+  const half = THREE.MathUtils.degToRad(persp.fov / 2);
   const narrow = Math.min(half, Math.atan(Math.tan(half) * persp.aspect));
   controls.target.copy(center); persp.position.copy(center).addScaledVector(away, 1.15 * radius / Math.sin(narrow)); persp.lookAt(center);
   proj.framed(); render();
