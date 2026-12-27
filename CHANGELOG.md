@@ -10,6 +10,10 @@ the image with that version, and the About page and `mg --version` show it.
 
 ## Unreleased
 
+- **Send a smaller video for a quicker result** (#96). Wherever you upload a video there are two choices: **Original**, always selected at first, and **Fast**, which your phone or computer makes smaller before sending it
+  (1280 pixels, 30 pictures a second): quicker to send and to build, less detail. The scan shows **Fast version** by the video's name. If the device can't make it, the original is sent and the page says so.
+- **The sound of a video stays on your device**: it is never used, so Original is now sent without it (MP4 and MOV files). The pictures are exactly the same.
+- **An upload can be cancelled** while it is being sent, on the phone and on the computer.
 - **On a phone, the first screen shows the app's logo** beside its name.
 - **Type the real sizes of the parts in the clean model** (#88). In the **Model** tab, choose a part and press **Change sizes…**: diameter and length of a cylinder, diameter of a sphere, the three sizes of a
   block. Empty means as measured, the measured size stays beside yours, and one tap puts it back. The new part is drawn see-through before you build. When a length changes, the end that rests on another part

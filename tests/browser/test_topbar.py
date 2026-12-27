@@ -84,7 +84,7 @@ def test_chooser_opens_picks_with_the_keyboard_and_closes(page):
     page.keyboard.press("ArrowRight")
     menu = panel.locator(".sc-menu")
     expect(menu).to_be_visible()
-    expect(menu.get_by_role("menuitem")).to_have_text(["Upload a video…", "Export…", "Duplicate…", "Delete…"])
+    expect(menu.get_by_role("menuitem")).to_have_text(["Upload a video…", "Upload a Fast version…", "Export…", "Duplicate…", "Delete…"])
     expect(menu.get_by_role("menuitem").first).to_be_focused()
     page.keyboard.press("Escape")
     expect(menu).to_have_count(0)

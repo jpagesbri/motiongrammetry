@@ -263,6 +263,27 @@ mg ui --allow-host my-pc.example.ts.net   # also opened as that name (repeatable
   - **Abandoned:** at the start and every hour, `Uploads.sweep` removes uploads that got nothing for 7 days, and
     `.part` files of earlier versions as old. Only those files: the scan stays, with `upload_removed` in its
     `meta.json`, which the pages show.
+- **Original or Fast** (`static/prepare.js`): every place that uploads a video has the choice. **Original** is always the one
+  selected at first, and Fast is not remembered. The detail that Fast leaves out is only in the original: to have it, send the
+  original.
+  - **Original** is the file as it is, without its sound: `static/soundless.js` finds the sound's bytes in an MP4 or MOV and
+    sends zeros in their place. The size and every other byte stay, so the pictures are the same and nothing is stored on the
+    device. A file that is unusual in any way (fragments, unknown boxes, data that overlaps, another format) goes as it is, and the
+    page then doesn't say that the sound was left out. The file's other data stays, such as the date, the phone's model and the place
+    if the camera wrote it.
+  - **Fast** (`static/smaller.js`) is at most 1280 px on the long side and 30 pictures a second, H.264 at about 5 Mbit/s,
+    without sound. The browser's own decoder and encoder make it (WebCodecs, through Mediabunny, loaded only then). The pictures keep
+    their times, and the phone's rotation is drawn into them. The scan begins with the upload, so closing the page before that
+    leaves nothing on the computer.
+  - **When it can't be made**, the original goes and the page says why: the browser can't read the video, the encoder fails or
+    stops for 30 s on a visible page, no space, an HDR video (its colours can't be checked), or a video that is as small already. If the page
+    was hidden meanwhile it starts again, up to 3 times. Fast can't be chosen where the browser has no WebCodecs or H.264
+    encoder, or the address isn't https (or this computer's own).
+  - **The smaller file is kept on the device** (the browser's private storage) until its upload is done, cancelled or
+    discarded, or 7 days. Choosing the same video again goes on from the last byte with it. If it is gone, it is made again,
+    and as its bytes are others, the upload starts over (`instead` and `restart`).
+  - **What the scan says:** the upload's `prepared` (`version`, and the original's name, size and id) is checked strictly. At the end
+    `video_version: "fast"` goes into `meta.json`, or into the added video's entry, and the pages show **Fast version** by the video's name.
 - **A deleted scan stays deleted:** requests may still be reading it. The server opens a scan with
   `Workspace(root, create=False)` and makes folders in it with `Workspace.folder`, which never makes the scan itself.
 - **Remove the video** (`App.remove_video`): only an uploaded one (a file in the scan's `.ui/`), once keyframes were made
@@ -435,7 +456,7 @@ mg ui --allow-host my-pc.example.ts.net   # also opened as that name (repeatable
   does stay its own: the Preview's 3/4 view (from the front while placing the model), the
   editor's front view.
 
-Needs no extra Python packages; three.js and three-mesh-bvh are bundled in `static/vendor/`, so it works offline.
+Needs no extra Python packages; three.js, three-mesh-bvh and Mediabunny are bundled in `static/vendor/`, so it works offline.
 
 ## The capture check
 

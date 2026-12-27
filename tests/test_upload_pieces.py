@@ -695,3 +695,56 @@ def test_removing_the_video_is_refused_and_removes_nothing(server, monkeypatch, 
     status, body = remove(base, "orig")
     assert status in (400, 500) and says in body["error"]
     assert _stored(src) == ".ui/clip.mp4" and (src.root / ".ui/clip.mp4").read_bytes() == b"video" * 100
+
+
+# ---------------------------------------------------------------- a video that the page made smaller (#96)
+def prepared(**more):
+    return {"version": "fast", "name": "walk.mov", "size": 9_000_000, "id": "ab" * 32, **more}
+
+
+def meta(app, scan):
+    return json.loads((app.root / scan / ".ui" / "meta.json").read_text())
+
+
+def test_the_scan_says_how_its_video_was_sent(server):
+    base, app = server
+    new(base)
+    data = video(300_000)
+    _, up = start(base, "s", "walk.mp4", data, prepared=prepared())
+    assert state(base, "s")["upload"]["prepared"] == prepared()
+    assert put(base, "s", up["key"], 0, data)[1]["done"]
+    assert meta(app, "s")["video_version"] == "fast" and state(base, "s")["videos"][0]["version"] == "fast"
+    (app.root / "s" / "frames").mkdir(exist_ok=True)
+    (app.root / "s" / "frames" / "a.jpg").write_bytes(b"x")
+    assert call(f"{base}/api/workspaces/s/duplicate", "POST", {"name": "copy"})[0] == 201
+    assert state(base, "copy")["videos"][0]["version"] == "fast"
+    _, up = start(base, "s", "walk.mov", data, replace=True)  # the original again: nothing is said about it
+    assert state(base, "s")["upload"]["prepared"] is None
+    put(base, "s", up["key"], 0, data)
+    assert state(base, "s")["videos"][0]["version"] is None
+
+
+@pytest.mark.parametrize("said", [True, "fast", [], {}, prepared(version="tiny"), prepared(version=["fast"]), prepared(name=None), prepared(size=0), prepared(size=True), prepared(size="9"),
+                                  prepared(id="AB" * 32), prepared(id="ab"), prepared(id=None), prepared(more=1), {k: v for k, v in prepared().items() if k != "id"}])
+def test_a_malformed_version_is_refused_and_creates_nothing(server, said):
+    base, app = server
+    status, body = call(base + "/api/workspaces", "POST", {"name": "s", "upload": ask("a.mp4", video(1000), prepared=said)})
+    assert status == 400 and "prepared must say" in body["error"] and not (app.root / "s").exists()
+
+
+def test_a_smaller_video_made_again_starts_over_for_what_the_first_one_was(server):
+    base, app = server
+    new(base)
+    old, first, again = video(200_000, 1), video(300_000, 2), video(310_000, 3)
+    _, up = start(base, "s", "old.mp4", old)
+    put(base, "s", up["key"], 0, old)
+    then = {"stages": ["frames"], "options": {}, "check": None}
+    _, up = start(base, "s", "walk.mp4", first, replace=True, prepared=prepared(), then=then)
+    put(base, "s", up["key"], 0, first[:100_000])
+    status, no = start(base, "s", "walk.mp4", again, prepared=prepared())
+    assert status == 409 and no["code"] == "other" and no["upload"]["prepared"] == prepared()
+    assert start(base, "s", "walk.mp4", again, prepared=prepared(), instead=up["id"])[0] == 409  # it has a video, and nobody said to replace it
+    status, up = start(base, "s", "walk.mp4", again, prepared=prepared(), instead=up["id"], restart=True)
+    kept = json.loads((app.root / "s" / ".ui" / "upload.json").read_text())
+    assert status == 200 and up["offset"] == 0 and kept["replace"] is True and kept["add"] is False and kept["then"]["stages"] == ["frames"]
+    assert (app.root / "s" / ".ui" / "old.mp4").read_bytes() == old
