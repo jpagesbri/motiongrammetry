@@ -132,3 +132,31 @@ def without_underside(mesh, z):
     f = f[v[f][:, :, 2].min(1) > z]
     used, f = np.unique(f, return_inverse=True)
     return v[used], f.reshape(-1, 3)
+
+
+def _rod_x(P, c, r, half):
+    """A cylinder along x."""
+    return _cylinder(np.stack([P[..., 1], P[..., 2], P[..., 0]], -1), (c[1], c[2], c[0]), r, half)
+
+
+DETAILS = {  # what stands on the plate (its top is at z = 10) or is cut into it, and its true sizes
+    "block": (lambda P, D: np.minimum(D, _box(P, (8, 5, 12), (12, 7, 4))), (24, 14, 6)),
+    "peg": (lambda P, D: np.minimum(D, _cylinder(P, (8, 5, 14), 6, 5)), (12, 9)),
+    "pocket": (lambda P, D: np.maximum(D, -_box(P, (8, 5, 12), (11, 7, 7))), (22, 14, 5)),
+    "hole": (lambda P, D: np.maximum(D, -_cylinder(P, (8, 5, 12), 6, 10)), (12, 8)),
+    "bump": (lambda P, D: np.minimum(D, _ball(P, (8, 5, 10), 8)), (16,)),
+    "bar": (lambda P, D: np.minimum(D, _rod_x(P, (5, 0, 10), 6, 15)), (12, 30)),
+    "wedge": (lambda P, D: np.minimum(D, np.maximum(_box(P, (8, 5, 12), (13, 12, 6)), 0.75 * (P[..., 0] - 8) + 0.66 * (P[..., 1] - 5))), ()),
+    "low": (lambda P, D: np.minimum(D, _box(P, (8, 5, 10), (12, 7, 0.6))), ()),
+}
+
+
+def with_detail(which, **kw):
+    """A plate 80 x 60 x 20 with one detail on top."""
+    add, _ = DETAILS[which]
+    return _mesh(lambda P: add(P, _box(P, (0, 0, 0), (40, 30, 10))), (-46, -36, -16), (46, 36, 26), **kw)
+
+
+def rod_with_block(**kw):
+    """A rod 40 across and 100 long with a block 16 (along it) x 14 on its side whose flat face is 25 from the axis: 5 over the rod."""
+    return _mesh(lambda P: np.minimum(_cylinder(P, (0, 0, 50), 20, 50), _box(P, (12.5, 0, 60), (12.5, 7, 8))), (-26, -26, -6), (32, 26, 106), **kw)

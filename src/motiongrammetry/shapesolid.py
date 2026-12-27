@@ -33,7 +33,8 @@ SEGMENTS, BALL = 256, 128
 @dataclass(eq=False)
 class Piece:
     """A surface of the scan taken for one shape: ``of`` the shapes found that it stands for, ``i`` the faces it is fitted to,
-    ``q0`` its free fit there and ``rough`` the scan's distance from that, ``q`` the shape as tidied, ``notes`` what was changed."""
+    ``q0`` its free fit there and ``rough`` the scan's distance from that, ``q`` the shape as tidied, ``notes`` what was changed,
+    ``apart`` the degrees by which the axes of those it was joined from lean apart."""
     kind: str
     q: np.ndarray
     side: int
@@ -44,6 +45,7 @@ class Piece:
     rough: float
     q0: np.ndarray
     notes: list = field(default_factory=list)
+    apart: float = 0.0
 
 
 # ---- fitting with some of it given ---------------------------------------------------------------------
@@ -171,8 +173,17 @@ def _joined(s: Surface, a: Piece, b: Piece, tol: float) -> Piece | None:
             on = np.abs(sf.distance("cylinder", q, s.FX[p.i])[0]) < sf.ABSORB * tol
             if s.FA[p.i][on].sum() < 0.9 * s.FA[p.i].sum():
                 return None
-    return Piece(a.kind, q, a.side, sorted(a.of + b.of), i, np.sort(np.r_[a.cells, b.cells]), a.steady or b.steady,
-                 max(FLOOR, _rms(sf.distance(a.kind, q, X)[0], A)), q.copy(), [{"what": "joined"}])
+    cells = np.sort(np.r_[a.cells, b.cells])
+    # what one half lets in with a wider tolerance is the other half: as one, its edges may well be clear
+    steady = a.steady or b.steady or sf.steady(s, Shape(a.kind, q, a.side, cells), float(A.sum()), tol)
+    return Piece(a.kind, q, a.side, sorted(a.of + b.of), i, cells, steady, max(FLOOR, _rms(sf.distance(a.kind, q, X)[0], A)), q.copy(),
+                 [{"what": "joined"}], max(a.apart, b.apart, _angle(_dir(a), _dir(b)) if a.kind == "cylinder" else 0.0))
+
+
+def _room(p: Piece, lean: float) -> float:
+    """How far a change may move it. The halves of a cylinder that really leans lean alike; when they lean apart by more than twice
+    what is to be taken away, the scan says nothing about the way it points, and it may move as far as the scan is rough."""
+    return 2 * ROOM if p.apart > 2 * max(lean, 1.0) else ROOM
 
 
 def tidy(s: Surface, found: list[Piece], tol: float) -> tuple[list[Piece], list[dict]]:
@@ -207,7 +218,7 @@ def tidy(s: Surface, found: list[Piece], tol: float) -> tuple[list[Piece], list[
             c = np.average(X, axis=0, weights=A)
             q0 = np.r_[new, new @ c] if p.kind == "plane" else np.r_[p.q[:3] + a * ((c - p.q[:3]) @ a), new, p.q[6]]
             q = fit(p.kind, q0, X, A, tol / 2, "place")
-            if _moved(s, q, p) <= ROOM:
+            if _moved(s, q, p) <= _room(p, angle):
                 p.q = q
                 p.notes.append({"what": what(across, r), "to": r, "angle": angle})
                 break
@@ -225,7 +236,7 @@ def tidy(s: Surface, found: list[Piece], tol: float) -> tuple[list[Piece], list[
             if not r.steady or abs(_dir(p) @ _dir(r)) < 1 - 1e-12 or off > 0.25 * min(p.q[6], r.q[6]):
                 continue
             q = fit("cylinder", np.r_[r.q[:3], p.q[3:]], s.FX[p.i], s.FA[p.i], tol / 2, "radius")
-            if _moved(s, q, p) <= ROOM:
+            if _moved(s, q, p) <= _room(p, _angle(p.q0[3:6], _dir(r))):
                 p.q = q
                 p.notes.append({"what": "coaxial", "to": r, "off": off})
                 break
@@ -397,6 +408,19 @@ def _cliques(ok: np.ndarray, most: int = 300) -> list[list[int]]:
     return sorted(out)
 
 
+def _facet(s: Surface, p: Piece, tidied: list[Piece], tol: float) -> bool:
+    """Is a flat face without clear edges only a flattish strip of a cylinder that was found? Such strips close no block."""
+    if p.steady:
+        return False
+    X, A = s.X[p.cells], s.A[p.cells]
+    for c in tidied:
+        if c.kind == "cylinder" and c.steady and abs(p.q[:3] @ _dir(c)) < np.sin(np.radians(NEAR)):
+            lo, hi = c.side * sf._quantiles(sf.distance("cylinder", c.q, X)[0], A, (0.02, 0.98))[:: c.side]
+            if lo > -0.2 * c.q[6] and hi < sf.ABSORB * tol:
+                return True
+    return False
+
+
 def _blocks(s: Surface, flats: list[tuple[int, Piece]], tol: float, sign: int) -> list[dict]:
     """The convex blocks between flat faces (sign 1), or the pockets (-1). Two faces can bound the same block when each has a fair
     part on the inner side of the other. One side may be missing, as the underside of what stood on a table is: the block then
@@ -437,7 +461,7 @@ def _blocks(s: Surface, flats: list[tuple[int, Piece]], tol: float, sign: int) -
         if len(by) < 4 or tuple(by) in seen:
             continue
         seen.add(tuple(by))
-        out.append({"type": "block", "on": by, "faces": faces, "box": [v.min(0).tolist(), v.max(0).tolist()], "volume": float(m.volume())})
+        out.append({"type": "block", "on": by, "faces": faces, "box": [v.min(0).tolist(), v.max(0).tolist()], "corners": v.tolist(), "volume": float(m.volume())})
     return out
 
 
@@ -460,7 +484,8 @@ def parts(s: Surface, tidied: list[Piece], measures: list[dict], tol: float) -> 
             out.append({**_cylinder(s, p, flats, inside, tol, k), "op": op})
         elif p.kind == "sphere":
             out.append({"type": "sphere", "on": [k], "centre": p.q[:3].tolist(), "radius": float(p.q[3]), "op": op})
-    out += [{**b, "op": op} for sign, op in ((1, "add"), (-1, "subtract")) for b in _blocks(s, flats, tol, sign)]
+    whole = [(k, p) for k, p in flats if not _facet(s, p, tidied, tol)]
+    out += [{**b, "op": op} for sign, op in ((1, "add"), (-1, "subtract")) for b in _blocks(s, whole, tol, sign)]
     for x in out:
         x["volume"], x["why"] = _volume(x), []
         loose = [k for k in x["on"] if not measures[k]["steady"]]
@@ -519,6 +544,8 @@ def to_scan(part: dict, size: float, centre) -> dict:
     for k in ("ends", "faces"):
         if k in part:
             out[k] = [{**f, "offset": f["offset"] * size + float(np.dot(f["normal"], c)), "beyond": f["beyond"] * size} for f in part[k]]
+    if "corners" in part:
+        out["corners"] = (np.array(part["corners"]) * size + c).tolist()
     if part["type"] == "cylinder":
         t = _span(out)
         out.update(length=float(np.ptp(t) - sum(e["beyond"] for e in out["ends"])), centre=(np.array(out["centre"]) + np.array(out["axis"]) * t.mean()).tolist())
@@ -526,9 +553,21 @@ def to_scan(part: dict, size: float, centre) -> dict:
 
 
 def _sizes(part: dict) -> list[float]:
-    """A block's sizes: between the faces that look away from each other, else as wide as it is."""
+    """A block's three sizes, the largest first: between the faces that look away from each other, or, when it is not that square,
+    those of the box around it, along its largest face."""
     n, d = np.array([f["normal"] for f in part["faces"]]), np.array([f["offset"] - f["beyond"] for f in part["faces"]])
     out = [float(d[i] + d[j]) for i in range(len(n)) for j in range(i) if n[i] @ n[j] < -np.cos(np.radians(3))]
+    if len(out) != 3 or len(n) != 6:
+        v, best = np.array(part["corners"]), None
+        for a in n:
+            for b in n:
+                w = b - (a @ b) * a
+                if np.linalg.norm(w) > 0.5:
+                    w = _unit(w)
+                    box = [float(np.ptp(v @ x)) for x in (a, w, np.cross(a, w))]
+                    if best is None or np.prod(box) < np.prod(best) * (1 - 1e-9):
+                        best = box
+        out = best
     return sorted(out, reverse=True)
 
 
@@ -563,6 +602,7 @@ def plan(s: Surface, shapes: list[Shape], owner, absorbed, found: list[dict], to
             f["by"] = name(f["by"])
         if x["type"] == "block":
             x["sizes"] = _sizes(x)
+            x.pop("corners")
         made.append(x)
     kept = [{**k, "shape": ids[id(k["shape"])], "to": ids[id(k["to"])], **({"off": k["off"] * s.size} if "off" in k else {})} for k in kept]
     return {"surfaces": out, "parts": made, "kept": kept}
@@ -584,8 +624,8 @@ def _make(part: dict, size: float, centre: np.ndarray):
             raise NoSolid("a block has no end on one side")
         return m
     r, c = part["radius"] / size, (np.array(part["centre"]) - centre) / size
-    if part["type"] == "sphere":
-        return Manifold.sphere(r, BALL).translate(c.tolist())
+    if part["type"] == "sphere":  # with ends: only a cap of it
+        return _trim(Manifold.sphere(r, BALL).translate(c.tolist()), planes)
     a = _unit(np.array(part["axis"], float))
     u, b = _frame(a)
     t = _span({"centre": c, "axis": a, "ends": planes})
@@ -598,25 +638,35 @@ def _make(part: dict, size: float, centre: np.ndarray):
     return _trim(m, [f for f, x in zip(planes, slant) if x])
 
 
-def solid(chosen: list[dict], size: float, centre) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:
-    """The added parts together, less the subtracted ones: (vertices, faces, which part each face comes from, about it).
-    It is checked: closed, every edge between two faces wound alike, with a volume. Raises ``NoSolid``."""
+def assemble(chosen: list[dict], size: float, centre):
+    """The parts put together, as a manifold3d solid in units of the size around the object's middle: those a search found are added, then the
+    ones to subtract are taken away; the user's details come after them, one by one in their order. And which part each of its originals is."""
     from manifold3d import Error, Manifold
 
     centre = np.array(centre, float)
     if not any(p["op"] == "add" for p in chosen):
         raise NoSolid("nothing is added: choose at least one part to add")
     body, ids = Manifold(), {}
-    for op in ("add", "subtract"):
-        for n, p in enumerate(chosen):
-            if p["op"] != op:
-                continue
-            m = _make(p, size, centre)
-            if m.status() != Error.NoError or m.is_empty():
-                raise NoSolid(f"part {p.get('id', n + 1)} has no volume")
-            m = m.as_original()
-            ids[m.original_id()] = n
-            body = body + m if op == "add" else body - m
+    mine = lambda p: p.get("origin") == "user"  # noqa: E731
+    order = [n for op in ("add", "subtract") for n, p in enumerate(chosen) if p["op"] == op and not mine(p)] + [n for n, p in enumerate(chosen) if mine(p)]
+    for n in order:
+        p = chosen[n]
+        m = _make(p, size, centre)
+        if m.status() != Error.NoError or m.is_empty():
+            raise NoSolid(f"part {p.get('id', n + 1)} has no volume")
+        m = m.as_original()
+        ids[m.original_id()] = n
+        body = body + m if p["op"] == "add" else body - m
+    return body, ids
+
+
+def solid(chosen: list[dict], size: float, centre) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:
+    """The parts put together (``assemble``): (vertices, faces, which part each face comes from, about it).
+    It is checked: closed, every edge between two faces wound alike, with a volume. Raises ``NoSolid``."""
+    from manifold3d import Error
+
+    centre = np.array(centre, float)
+    body, ids = assemble(chosen, size, centre)
     if body.status() != Error.NoError:
         raise NoSolid(f"the parts don't make a solid ({body.status().name})")
     if body.is_empty() or body.volume() < 1e-9:

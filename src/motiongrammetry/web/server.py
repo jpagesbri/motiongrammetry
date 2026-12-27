@@ -47,6 +47,9 @@ Preview data is served in the raw SfM frame together with one 4x4 "scene" transf
   GET  /api/workspaces/<ws>/shapes/surface  their mesh with a label per face (shapes.surface)
   POST /api/workspaces/<ws>/shapes/build    {"tidy": bool, "parts": {id: in|out}} -> build the clean model from them
                                             (shapemodel.py), in a process of its own; same job, same cancel
+  POST /api/workspaces/<ws>/shapes/details  {"tidy", "parts"} -> the details the user marked, worked out with those parts (shapemarks.py)
+  POST /api/workspaces/<ws>/shapes/detail   {"tidy", "parts", "faces", "kind", "typed", "line", "id"} -> keep one, new or changed;
+                                            .../shapes/detail/try: only what it would be; .../shapes/detail/remove {"id"}
   GET  /api/workspaces/<ws>/shapes/solid    that model's mesh with the part each face comes from; .../shapes/deviation: the scan's
                                             mesh with each face's distance from it
   POST /api/workspaces/<ws>/duplicate       {"name", "reconstruction": bool} -> copy to try other settings
@@ -78,7 +81,7 @@ Preview data is served in the raw SfM frame together with one 4x4 "scene" transf
   GET  /<name>.js, /<name>.css             shared page modules and styles (static/viewcube.js, topbar.js, scanchooser.js,
                                             scrollbar.js, modes.js, export.js, projection.js, navigation.js, pagehelp.js,
                                             icons.js, upload.js, topbar.css, scrollbar.css, modes.css, export.css, pagehelp.css,
-                                            notes.js, notes.css, shapes.js, shapes.css, camerapath.js, viewsettings.js, viewsettings.css)
+                                            notes.js, notes.css, shapes.js, shapedetail.js, shapes.css, camerapath.js, viewsettings.js, viewsettings.css)
   GET  /app.webmanifest, /app-*.png         the app's name, colours and icons, for a phone's home screen and the browser's tab
   GET  /vendor/<path>                       bundled three.js and three-mesh-bvh (static/vendor)
   GET  /about                               third-party software and licenses (credits.py)
@@ -120,7 +123,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import numpy as np
 
-from .. import capture, exports, scale, shapemodel, shapes
+from .. import capture, exports, scale, shapemarks, shapemodel, shapes
 from ..checks import apart_diag
 from ..diagnostics import EXIT_CANCELLED, EXIT_GATE, EXIT_PREFLIGHT, warn
 from ..workspace import RAW_MESH, STAGES, UPSTREAM, Workspace
@@ -535,6 +538,8 @@ class App:
         self.uploads = Uploads(self)
         self.videos = Videos(self)
         self.searches: dict[str, ShapeSearch] = {}  # Find shapes: the last one of each scan
+        self.ground: shapemarks.Ground | None = None  # the scan whose details are being worked on
+        self.ground_lock = threading.Lock()
         self.search_lock = threading.Lock()
 
     # ---- workspaces -------------------------------------------------------------------
@@ -1206,14 +1211,12 @@ class App:
         """Start building the clean model from the shapes last found, with the page's choices over what is proposed."""
         if not isinstance(body, dict) or not isinstance(body.get("parts", {}), dict) or not isinstance(body.get("tidy", True), bool):
             raise ValueError("expected {\"tidy\": true or false, \"parts\": {part: \"in\" or \"out\"}}")
-        found = shapes.load(ws)
-        if found is None:
-            raise FileNotFoundError("shapes (find them first)")
-        why = shapes.outdated(ws, found)
-        if why:
-            raise ValueError(f"the shapes are out of date: {why}")
+        found = shapemodel.ready(ws)
         tidy, use = body.get("tidy", True), body.get("parts", {})
-        if not any(p["use"] and p["op"] == "add" for p in shapemodel.choose(found, tidy, use)["parts"]):
+        mine = shapemarks.ids(ws)
+        if any(x not in shapemodel.CHOICES for x in use.values()):
+            raise ValueError("a part is in or out")
+        if not any(p["use"] and p["op"] == "add" for p in shapemodel.choose(found, tidy, {k: x for k, x in use.items() if k not in mine})["parts"]):
             raise ValueError("nothing is added: choose at least one part to add")
         args = ["--build", *([] if tidy else ["--as-measured"]), *(y for k, x in use.items() for y in ("--part", f"{k}={x}"))]
         return self._shape_job(ws, "build", args)
@@ -1231,6 +1234,27 @@ class App:
                     raise FileNotFoundError("clean mesh (run clean first)")
                 self.searches[name] = ShapeSearch(ws, what, args)
         return self.shapes(ws)
+
+    def details(self, ws: Workspace, what: str, body: dict) -> dict:
+        """The details the user marked on the scan: worked out (``list``, ``try``), kept or removed."""
+        if not isinstance(body, dict):
+            raise ValueError("expected an object")
+        if what in ("save", "remove"):
+            job, search = self.job(ws), self.searches.get(ws.root.name)
+            if job and job.status == "running" or search and search.status == "running":
+                raise RuntimeError("this scan is being worked on: change its details when that has finished")
+        if what == "remove":
+            shapemarks.remove(ws, body.get("id"))
+            return self.shapes(ws)
+        found, mm = shapemodel.ready(ws), shapes.real_size(ws)
+        with self.ground_lock:
+            if self.ground is None or self.ground.key != shapemarks.key(ws, found):
+                self.ground = None  # not two of them at once
+                self.ground = shapemarks.ground(ws, found)
+            if what == "save":
+                name = shapemarks.save(self.ground, found, body, mm)
+                return {**self.shapes(ws), "saved": name}
+            return (shapemarks.attempt if what == "try" else shapemarks.listed)(self.ground, found, body, mm)
 
     def stop_shapes(self, ws: Workspace) -> dict:
         search = self.searches.get(ws.root.name)
@@ -2009,6 +2033,10 @@ def make_handler(app: App, allow_hosts=()):
                 return self._json(app.stop_shapes(app.ws(parts[2])))
             if len(parts) == 5 and parts[:2] == ["api", "workspaces"] and parts[3:] == ["shapes", "build"]:
                 return self._json(app.build_model(app.ws(parts[2]), self._body()))
+            if len(parts) in (5, 6) and parts[:2] == ["api", "workspaces"] and parts[3] == "shapes":
+                what = {"details": "list", "detail": "save", "detail/try": "try", "detail/remove": "remove"}.get("/".join(parts[4:]))
+                if what:
+                    return self._json(app.details(app.ws(parts[2]), what, self._body()))
             if len(parts) == 5 and parts[:2] == ["api", "workspaces"] and parts[3:] == ["upload", "discard"]:
                 return self._json(app.uploads.discard(app.ws(parts[2]), self._body().get("id", "")))
             if len(parts) == 5 and parts[:2] == ["api", "workspaces"] and parts[3:] == ["video", "remove"]:
