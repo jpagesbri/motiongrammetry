@@ -396,6 +396,10 @@ mg ui --allow-host my-pc.example.ts.net   # also opened as that name (repeatable
   - **Details** the user adds (`shapedetail.js`; [how](pipeline.md#details-the-user-adds)): from a listed area, or with a brush on the scan. While marking, the left button and one finger mark on the model and turn beside it; two fingers, the wheel and the other buttons
     move the view as always, and a second finger takes back the stroke it interrupts. After each stroke `POST /shapes/detail/try` answers with every kind's match or the reason it is none, and the part, drawn as just what it adds to the model or takes away.
     `POST /shapes/detail` keeps it, `/shapes/detail/remove` takes it out, and `/shapes/details` works all of them out with the parts ticked now. The server keeps the last scan in memory for this, so an answer takes a fraction of a second.
+    `by_hand` in the same calls gives a detail by its typed sizes alone; the answer says which `side` the scan shows, or none, and then the page asks.
+  - **Real sizes** of the parts found (`shapeedit.js`; [how](pipeline.md#real-sizes-for-the-parts-the-app-found)): `POST /shapes/part/try` answers with the part, what goes along with it, which end stays and what would come loose; `/shapes/part` keeps it; `/shapes/detail/remove` with
+    the id of the sizes (`e1`) puts the part back as measured. `/shapes/details` also gives the parts with their typed sizes and those whose part was not found again.
+  - The panel's main button sticks to its bottom edge. On a phone, adding a detail is two pages, where and what.
 - **3D preview** (three.js): camera frusta, sparse points, dense cloud, raw / clean / textured
   mesh, all in one Y-up frame. The **Layers** box (top left, one fixed width whatever is open or
   ticked: long lines wrap inside it) holds, under the layer rows, a

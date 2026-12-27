@@ -171,7 +171,24 @@ Another search leaves them. On another mesh of the same cameras (cleaned again, 
 
 On the made-up solids of the tests (noise 0.15% and 0.3%) the right kind is suggested and sizes come out within 0.5 on an object 100 across; a bar on a plate comes out 4% short, as its ends are rounded off.
 
-**Not yet:** changing a measurement of a part the search found, cones and free forms, STEP or OpenSCAD files, and joining areas of the scan to the model as they are.
+**By hand** (`shapedetail.by_hand`), for what the scan is too weak to show. All sizes are typed and nothing is fitted: a round, rectangular or slotted (round ends) hole or bump of exactly those sizes, labelled as typed.
+Its place is the middle of the marked area on the model's surface, its direction the surface's there; a longer side follows the mark, or the model's own directions. Its side is the scan's whenever it shows one: the middle of the
+area is compared with a ring around it, and with the same comparison at other places nearby, and has to stand out 3 × as much as they do. Only when it doesn't, the user says hole or bump.
+
+### Real sizes for the parts the app found
+
+`shapeedit.py`. `shapes/edits.json` has, per part, the sizes typed with their unit, which end stays, and the part as it was measured. The search's own result is not changed; the sizes are applied at every build, after tidying up and before the details.
+
+- **Which end stays.** The first of these that sets one end apart: it rests on another part (or is a hole's open mouth), it is level with the face of another part, it is on a face the scan shows. One end always stays, never the middle; when nothing tells them apart it is the first in the list. The user can choose the other end.
+- **What goes along.** A part that ends at the moved end or face moves with it, or gets longer when its other end rests elsewhere, unless that length was typed. A diameter changes about its axis, so parts on the same axis stay on it. Details are measured against the model as measured,
+  so an edit never changes what they are, and are then placed on the model with the typed sizes.
+- **Coming loose.** The solid is worked out before it is built: more than one piece, a part that touches nothing or a cut that cuts nothing is said, with its name.
+- **Another search, tolerance or mesh.** For the same search the part is known by its id. Otherwise, with the same cameras, it has to be of the same type and side and share at least 75% of its volume with the one the sizes were typed for, clearly more than any other. The list then asks the user to
+  check it. Else the sizes are not used, and are listed with the reason until they are removed.
+
+The distance from the scan is measured to the model with the typed sizes, so a size that disagrees with the scan shows there.
+
+**Not yet:** moving or turning parts, cones and free forms, STEP or OpenSCAD files, and joining areas of the scan to the model as they are.
 
 ## Failures, warnings and logs
 
