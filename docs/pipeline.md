@@ -139,11 +139,11 @@ turned, jittered or simplified. The pump's smallest shapes still come and go und
 `--as-measured` leaves the tidying up out. The geometry is `shapesolid.py`, with [manifold3d](https://github.com/elalish/manifold) for the solids; `shapemodel.py` keeps it with the scan.
 
 1. **Tidying up.** A shape is made parallel or square to a larger one, put on its axis, given its radius or put level with it only when that moves the shape, over its own surface,
-   by no more than **half the scan's roughness there**. So a rod that leans by 2° goes on leaning, and near misses are listed as left alone. Two pieces of a cylinder are joined when
+   by no more than **half the scan's roughness there**. So a rod that leans by 2° goes on leaning, and near misses are listed as left alone. When a cylinder was joined from halves that lean apart by more than twice its tilt, the scan doesn't say which way it points, and it may move by the whole roughness. Two pieces of a cylinder are joined when
    one cylinder fits both within the tolerance and at least one of them has no clear edges: a real step ends at an edge. Every change is kept with the measured value and its size.
 2. **Parts.** A cylinder ends at the flat faces that bound it, else inside another part, else where the scan ends. Flat faces that face each other's inner side close a block; faces turned
    the other way, a pocket. One missing side of a block, as the one the object stood on, is put where the scan ends. Cylinders and pockets seen from inside are subtracted.
-3. **What is proposed.** A part is left out, with the reason, when it rests on a "less certain" shape, less than 200° of its turn is there, its diameter is open by more than 10%, more than 10%
+3. **What is proposed.** Flat strips of a cylinder that was found, without clear edges, close no block. A part is left out, with the reason, when it rests on a "less certain" shape, less than 200° of its turn is there, its diameter is open by more than 10%, more than 10%
    of it would be outside the scan (or, for a hole, is solid in it), or it changes nothing.
 4. **Building.** Parts are added, then those to subtract are taken away; ends that were not seen reach a little into their neighbour, so no slivers are left. The result has to be a closed, valid solid or there is none, with the reason.
    The same mesh and choices give the same model.
@@ -154,7 +154,24 @@ On made-up solids with 0.15% noise (a bracket, a tube with a collar, a plate wit
 `shapes/model.json` is the model: a list of parts with what each does and of the surfaces they rest on, each with its origin and its measurements. The folder it names has the
 solid, the part of each of its faces, the surface each face of the scan belongs to and its distance. Building needs only that list and the mesh, so parts that come from elsewhere than the search can be in it.
 
-**Not yet:** changing a measurement, adding a part by hand or changing its kind, STEP or OpenSCAD files, and joining areas of the scan to the model as they are.
+### Details the user adds
+
+In the panel, an area of the scan is marked and becomes a part of its own (`shapedetail.py` the geometry, `shapemarks.py` what is kept). Marking needs the page; `mg shapes --build` includes the details that are kept, and `--part u1=out` leaves one out.
+
+1. **In or out.** Every face of the area is measured from the model without the detail. The side with more of it (area × distance) decides: outside, the part is added; inside, it is taken away.
+2. **What it can be.** Each kind is fitted to the faces that are clear of the model. A rectangle and a circle need a flat face; their outline has the area of the marked one and has to share at least 65% with it. A cylinder and a sphere have to curve the right way. The part is then tried on the
+   model: what counts is how much nearer the scan gets, less the share of new surface the scan doesn't show. Under 50% it is no such shape. The best is suggested, with a slight preference for the flat ones.
+3. **Lining up.** Its face is made parallel or square to the model, its sides turned to follow it and put level with its end, only as far as the scan's roughness there allows; otherwise the angle is said and the user can still ask for it.
+4. **Depth.** A block reaches from its face down into the model until all of it is inside, following a curve, and never out of the other side. A pocket goes from where the model's surface is to the face the scan shows. The depth is taken at the middle.
+5. **Typed sizes** replace the measured ones, which are kept beside them. In mm they follow the real size, so the model is outdated when that changes. Whether a shape fits is always judged as measured.
+6. **Doubts** are said, not hidden: a detail lower than 4 × the roughness beside it, or less than 12 × across, has unreliable sizes; a rounded dent with no flat face; a match under 70%.
+
+Details are applied one by one in the order they were made, after the parts of the search, and each is worked out again from its marked area at every build, so it follows the parts it stands on. `shapes/details.json` has what was said of each, and a file beside it the faces marked and where they are.
+Another search leaves them. On another mesh of the same cameras (cleaned again, or edited) the area is looked for where it was: at least 85% of it has to be within the tolerance and face the same way. Else, or with other cameras, the detail is not used, and is listed with the reason.
+
+On the made-up solids of the tests (noise 0.15% and 0.3%) the right kind is suggested and sizes come out within 0.5 on an object 100 across; a bar on a plate comes out 4% short, as its ends are rounded off.
+
+**Not yet:** changing a measurement of a part the search found, cones and free forms, STEP or OpenSCAD files, and joining areas of the scan to the model as they are.
 
 ## Failures, warnings and logs
 
