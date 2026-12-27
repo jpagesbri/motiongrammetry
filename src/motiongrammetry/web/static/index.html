@@ -663,9 +663,10 @@ function disposeObj(o) {
     ms.forEach((m) => { m.map?.dispose(); m.dispose(); });
   });
 }
+const layerCount = {};  // what the list says beside each layer, for when it is drawn again
 function setLayer(name, obj, count) {
   if (layerObj[name]) { root.remove(layerObj[name]); disposeObj(layerObj[name]); }
-  layerObj[name] = obj;
+  layerObj[name] = obj; layerCount[name] = count ?? '';
   if (obj) { obj.visible = layerOn[name]; root.add(obj); }
   if (obj && placed && ['cameras', 'sparse', 'dense'].includes(name) && obj.visible) {  // the place step shows just the model
     obj.visible = false; if (!placed.hide.includes(name)) placed.hide.push(name);
@@ -892,8 +893,7 @@ function renderLayerToggles() {
   for (const [k, o] of Object.entries(layerObj)) {
     if (!o) continue;
     const c = el.querySelector(`[data-count="${k}"]`);
-    if (c) c.textContent = k === 'cameras' ? camData.length
-      : o.isPoints ? fmt(o.geometry.attributes.position.count) : '';
+    if (c) c.textContent = layerCount[k];
   }
   refreshViewOpts();
 }

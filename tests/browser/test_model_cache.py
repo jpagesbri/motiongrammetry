@@ -107,3 +107,18 @@ def test_a_model_that_changes_while_the_old_one_is_on_its_way_is_loaded_again(pa
     for route, answer in held:
         route.fulfill(response=answer)
     expect(page.locator('[data-count="clean"]')).to_have_text("320")
+
+
+def test_the_count_of_a_model_chosen_while_the_scene_loads_stays(page, app):
+    """The list of layers is drawn again once all is in, and dropped the triangles of the models."""
+    held = []
+    page.route("**/mesh/textured.glb", lambda r: held.append(r))
+    page.goto(f"/?tab=preview#{SCAN}")
+    asked(page, held, 1)
+    page.locator('[data-layer="clean"]').check()
+    count = page.locator('[data-count="clean"]')
+    expect(count).to_have_text("6.9k")
+    held[0].continue_()
+    expect(page.locator('[data-count="textured"]')).not_to_have_text("")
+    expect(page.locator("#loading")).to_be_hidden()
+    expect(count).to_have_text("6.9k")
