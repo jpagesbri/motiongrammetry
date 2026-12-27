@@ -7,6 +7,7 @@
 #   docker/install.sh --workspaces DIR     use an existing folder of scans
 #   docker/install.sh --with-vggt          add the optional VGGT step (asks you to accept its licenses)
 #   docker/install.sh stop | logs | status | update
+#   docker/install.sh cleanup              remove the versions of the app that updates replaced (asks first)
 #
 # Settings are remembered (in DATA/.env): later runs and `update` reuse them; flags change them.
 # Options: --gpu auto|nvidia|none  --data DIR  --workspaces DIR  --videos DIR  --port N
@@ -23,7 +24,7 @@ allow_given=()  # --allow-host, in order
 build=0 open_ui=1 yes=0 accept_vggt=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    up|stop|logs|status|update) cmd="$1" ;;
+    up|stop|logs|status|update|cleanup) cmd="$1" ;;
     --gpu) gpu="$2"; shift ;;
     --data) data="$2"; shift ;;
     --workspaces) workspaces="$2"; shift ;;
@@ -37,7 +38,7 @@ while [ $# -gt 0 ]; do
     --build) build=1 ;;
     --no-open) open_ui=0 ;;
     --yes|-y) yes=1 ;;
-    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
   shift
@@ -119,6 +120,49 @@ if ! docker info >/dev/null 2>&1; then
   die "the Docker daemon is not reachable: start it (sudo systemctl start docker) and make sure you are in the docker group (sudo usermod -aG docker \$USER, then log out and in)"
 fi
 ok "Docker $(docker version --format '{{.Server.Version}}') is running"
+
+# The versions of the app that updates replaced: a line "version" for each, then the images to remove, in
+# order. Docker's classic builder keeps every build step as a hidden image, and the steps hold the space, so
+# each old version is followed back through its steps, up to one that something else needs: an image with a
+# name, a container (stopped too), or another image. The cached builds of OpenMVS and PyTorch have no name
+# either, but not the app's title: they stay, and so do all images that are not the app's.
+old_versions() {
+  local ids containers used="" facts
+  ids="$(docker images -aq --no-trunc | sort -u)" && containers="$(docker ps -aq)" || return 1
+  [ -n "$ids" ] || return 0
+  # "index": docker leaves out what an image doesn't have, which .Parent would stop at
+  facts="$(printf '%s\n' "$ids" | xargs docker image inspect --format \
+    '{{index . "Id"}} {{with index . "Parent"}}{{.}}{{else}}-{{end}} {{if index . "RepoTags"}}named{{else}}-{{end}} {{with index . "Config"}}{{with index . "Labels"}}{{index . "org.opencontainers.image.title"}}{{end}}{{end}}')" || return 1
+  if [ -n "$containers" ]; then used="$(printf '%s\n' "$containers" | xargs docker inspect --format 'used {{.Image}}')" || return 1; fi
+  printf '%s\n' "$facts" "$used" | awk '
+    $1 == "used" { root[$2] = 1; next }
+    NF { id[++n] = $1; parent[$1] = $2; kids[$2]++; if ($3 == "named") root[$1] = 1; if (NF == 4 && $4 == "motiongrammetry") app[$1] = 1 }
+    END {
+      for (r in root) for (i = r; (i in parent) && !(i in keep); i = parent[i]) keep[i] = 1
+      for (k = 1; k <= n; k++) if ((id[k] in app) && !(id[k] in keep) && !kids[id[k]]) top[++tops] = id[k]
+      for (k = 1; k <= tops; k++) print "version"
+      for (k = 1; k <= tops; k++) for (i = top[k]; (i in parent) && !(i in keep) && !kids[i]; i = parent[i]) { print i; kids[parent[i]]-- }
+    }'
+}
+if [ "$cmd" = cleanup ]; then
+  bold "Earlier versions"
+  old="$(old_versions)" || die "Docker's images could not be read: nothing was removed"
+  n="$(grep -c '^version$' <<<"$old" || true)"
+  [ "$n" -gt 0 ] || { ok "none: only the version in use is on the disk"; exit 0; }
+  echo "  $n earlier version$([ "$n" = 1 ] || echo s) of the app, left by updates. Removing them frees up to about 11 GB each."
+  echo "  Your scans, settings and AI models stay, and so does the version in use. Going back to one means building it again."
+  if [ "$yes" = 0 ] && [ ! -t 0 ]; then warn "nothing was removed: add --yes to do it without a question"; exit 0; fi
+  [ "$yes" = 1 ] || ask "Remove them?" n || { ok "nothing was removed"; exit 0; }
+  free() { df -Pk "$(docker info --format '{{.DockerRootDir}}')" 2>/dev/null | awk 'NR == 2 { print $4 }'; }
+  before="$(free || true)"
+  # without --force: Docker itself refuses an image that came into use meanwhile
+  grep -v '^version$' <<<"$old" | xargs -n 50 docker rmi --no-prune >/dev/null || die "not everything could be removed (see above)"
+  sleep 2  # Docker gives the space back a moment later
+  after="$(free || true)"
+  gb=$(( (${after:-0} - ${before:-0}) / 1000000 ))
+  ok "removed$([ "$gb" -gt 0 ] && echo ": $gb GB more free")"
+  exit 0
+fi
 
 bold "GPU"
 nvidia_ok() { docker run --rm --gpus all --entrypoint nvidia-smi "$image" -L >/dev/null 2>&1; }
@@ -236,4 +280,8 @@ curl -fs "$url/api/options" >/dev/null 2>&1 || die "it did not come up: docker/i
 ok "motiongrammetry $version is running at $url"
 [ -z "$allow_hosts" ] || ok "it also answers as: ${allow_hosts//,/, }"
 echo "    stop: docker/install.sh stop · logs: docker/install.sh logs · rebuild after an update: docker/install.sh update"
+if [ "$cmd" = update ]; then
+  n="$( (old_versions || true) | grep -c '^version$' || true)"
+  [ "$n" = 0 ] || warn "$n earlier version$([ "$n" = 1 ] || echo s) of the app still take$([ "$n" = 1 ] && echo s) up disk space, up to about 11 GB each: ./install.sh cleanup"
+fi
 if [ "$open_ui" = 1 ]; then (xdg-open "$url" || open "$url") >/dev/null 2>&1 || true; fi
