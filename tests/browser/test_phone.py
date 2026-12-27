@@ -274,11 +274,13 @@ def test_the_phone_opens_on_the_list_and_back_returns_to_it(page, app):
     home(page)
     expect(page.locator("#mpTitle")).to_have_text("motiongrammetry")
     expect(page.locator("#mpBack")).to_be_hidden()
+    expect(page.locator(".mp-bar .mark")).to_be_visible()  # the logo, where there is no way back
     expect(page.locator(f"[data-open={SCAN}] .st")).to_have_text("Ready")
     expect(page.locator(f"[data-open={EMPTY}] .st")).to_have_text("No video yet")
     page.locator(f"[data-open={SCAN}]").tap()  # finished: in 3D
     expect(page.locator("[data-tab='3d']")).to_have_attribute("aria-current", "")
     expect(page).to_have_url(re.compile(f"/#{SCAN}$"))
+    expect(page.locator(".mp-bar .mark")).to_be_hidden()
     page.locator("[data-tab=photos]").tap()
     page.go_back()  # the tabs are not steps back
     expect(page.locator("#mpCards")).to_be_visible()

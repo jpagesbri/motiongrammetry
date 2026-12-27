@@ -13,7 +13,7 @@
 //   phoneBar({ title, back, menu })                // back: a function, or null for none; menu: () => items
 //   sheet({ title, text, items, buttons })         // see below; returns { el, close }
 
-import { icon, loadIcons } from '/icons.js';
+import { icon, loadIcons, MARK } from '/icons.js';
 
 const PHONE_ICONS = ['chevron-left', 'dots-vertical', 'plus', 'list-check', 'cube', 'photo', 'video', 'folder', 'pencil',
   'download', 'trash', 'copy', 'info-circle', 'check', 'camera', 'adjustments-horizontal'];
@@ -87,7 +87,7 @@ document.addEventListener('touchmove', (e) => {
 document.addEventListener('touchend', () => pullEnd(true), { passive: true });
 document.addEventListener('touchcancel', () => pullEnd(false), { passive: true });
 
-// ---------------------------------------------------------------- the top bar
+// ---------------------------------------------------------------- the top bar: back, or the app's logo on the first screen; title; menu
 let bar = null, spec = { title: '', back: null, menu: () => [] };
 
 /** What the phone's top bar shows. Any page can call it at any time; it is drawn only on a phone. */
@@ -98,7 +98,7 @@ export function phoneBar(s) {
 function drawBar() {
   if (!bar) {
     bar = Object.assign(document.createElement('div'), { className: 'mp-bar', innerHTML: `
-      <button type="button" class="mp-ic" id="mpBack" aria-label="Back">${icon('chevron-left')}</button><h1 id="mpTitle"></h1>
+      <button type="button" class="mp-ic" id="mpBack" aria-label="Back">${icon('chevron-left')}</button>${MARK}<h1 id="mpTitle"></h1>
       <button type="button" class="mp-ic" id="mpMenu" aria-label="Menu" aria-haspopup="dialog">${icon('dots-vertical')}</button>` });
     bar.querySelector('#mpBack').addEventListener('click', () => spec.back?.());
     bar.querySelector('#mpMenu').addEventListener('click', () => sheet({ label: 'Menu', items: spec.menu() }));

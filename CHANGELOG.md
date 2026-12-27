@@ -10,6 +10,7 @@ the image with that version, and the About page and `mg --version` show it.
 
 ## Unreleased
 
+- **On a phone, the first screen shows the app's logo** beside its name.
 - **Type the real sizes of the parts in the clean model** (#88). In the **Model** tab, choose a part and press **Change sizes…**: diameter and length of a cylinder, diameter of a sphere, the three sizes of a
   block. Empty means as measured, the measured size stays beside yours, and one tap puts it back. The new part is drawn see-through before you build. When a length changes, the end that rests on another part
   stays, marked with a white ring, and you can keep the other one instead. What touches the end that moves goes along with it, and the app warns before you build when a part would come loose. Your sizes stay with the scan: after another search or a changed mesh they are used only
