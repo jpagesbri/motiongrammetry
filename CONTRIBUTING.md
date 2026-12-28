@@ -67,7 +67,7 @@ was (DOM, screenshot), the console and the network.
 .venv/bin/playwright show-trace test-results/<the test>/trace.zip
 ```
 
-On GitHub, a failed run uploads the same files as the artifact **browser-test-results** (on the run's
+On GitHub, a failed run uploads the same files as the artifact **browser-test-results-** and the group's number (on the run's
 summary page).
 
 **Adding one:** put a `test_*.py` in `tests/browser/` that starts like the others, with
@@ -84,9 +84,17 @@ a fresh browser (empty browser storage). Then:
 A known bug is marked `xfail(strict=True)` with the reason, so the run stays green and the mark has to
 go once it is fixed (see `NARROW_SCAN` in `test_scrolling.py`).
 
-GitHub runs the same tests on every pull request into `main` (the **tests / pytest** check, from
-`.github/workflows/tests.yml`, about 6 minutes, browser tests included: they must run, not skip),
-on the versions in `requirements-lock.txt`.
+GitHub runs the same tests on every pull request into `main` (from
+`.github/workflows/tests.yml`, browser tests included: they must run, not skip), on the versions in
+`requirements-lock.txt`. The test files are divided into four groups that run at the same time, and the last
+check, **pytest**, passes only if every group did and together they ran every test. A new test file joins a
+group by itself. If one group becomes much slower than the others, even them out with the times of a green run:
+
+```bash
+gh run download <run id> --pattern 'results-*' --dir /tmp/results     # the id is in the run's address
+python3 .github/split_tests.py measure /tmp/results                   # writes .github/test-seconds.json: commit it
+```
+
 That file is the project's only lock: there is no `uv.lock` (it is ignored, since `uv run` and
 `uv sync` would write one that nothing tests). When a dependency changes in `pyproject.toml`,
 update `requirements-lock.txt` in the same pull request.
