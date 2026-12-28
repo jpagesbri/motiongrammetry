@@ -1,5 +1,7 @@
 # Runs the test suite on every pull request into main, and on main itself after a merge.
-# Branch protection on main can require the "pytest" check below (see CONTRIBUTING.md).
+# The test files are divided into groups that run at the same time, each on its own machine
+# (.github/split_tests.py). Branch protection on main requires the last job, "pytest": it passes only if
+# every group did and together they ran every test.
 name: tests
 
 on:
@@ -17,9 +19,14 @@ permissions:
   contents: read
 
 jobs:
-  pytest:
+  group:
+    name: group ${{ matrix.group }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 45   # about 10 of tests: the rest is for a day when the downloads are slow
+    strategy:
+      fail-fast: false    # one group's failure doesn't hide another's
+      matrix:
+        group: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v5
 
@@ -79,25 +86,48 @@ jobs:
         env:
           MG_BROWSER_TESTS: required
         run: >-
-          .venv/bin/python -m pytest tests/ -q -rsx
+          python3 .github/split_tests.py files ${{ matrix.group }} ${{ strategy.job-total }} > group.txt
+          && cat group.txt
+          && xargs -a group.txt .venv/bin/python -m pytest -q -rsx
           --tracing retain-on-failure --screenshot only-on-failure --output test-results
           --junitxml test-results/junit.xml
 
-      - name: Browser tests ran
-        run: |
-          .venv/bin/python - <<'PY'
-          import xml.etree.ElementTree as ET
-          cases = [c for c in ET.parse("test-results/junit.xml").iter("testcase") if c.get("classname", "").startswith("tests.browser.")]
-          skipped = [c.get("name") for c in cases if any(s.get("type") != "pytest.xfail" for s in c.iter("skipped"))]
-          print(f"{len(cases)} browser tests, {len(skipped)} skipped")
-          assert cases and not skipped, f"the browser tests did not all run: {skipped or 'none collected'}"
-          PY
+      - name: Results, for the check of all groups
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ matrix.group }}
+          path: test-results/junit.xml
+          retention-days: 14
+          overwrite: true   # when a group is run again
+          if-no-files-found: error
 
       - name: Traces and screenshots of failed browser tests
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: browser-test-results
+          name: browser-test-results-${{ matrix.group }}
+          overwrite: true
           path: test-results/
           retention-days: 14
           if-no-files-found: ignore
+
+  pytest:
+    needs: group
+    if: always()   # a skipped check would count as passed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Every group passed
+        run: |
+          echo "groups: ${{ needs.group.result }}"
+          test "${{ needs.group.result }}" = success
+
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: results-*
+          path: results
+
+      - name: Together they ran every test, and no browser test was skipped
+        run: python3 .github/split_tests.py check results
